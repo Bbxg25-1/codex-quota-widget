@@ -654,6 +654,7 @@ foreach ($control in $shiftedControls) {
   $control.Left = $control.Left + $layoutOffsetX
   $control.Top = $control.Top + 10
 }
+$secondaryResetDefaultLeft = $secondaryReset.Left
 
 $card.Visible = $false
 $primaryPanel.Visible = $false
@@ -840,6 +841,7 @@ function Update-Widget {
     $secondaryName.Text = "其他额度"
     $primaryReset.Text = "重置时间 -"
     $secondaryReset.Text = "重置时间 -"
+    $secondaryReset.Left = $secondaryResetDefaultLeft
     $threadLabel.Text = "上次请求 -"
     $sourceLabel.Text = ""
     $script:PrimaryRemaining = 0.0
@@ -879,6 +881,7 @@ function Update-Widget {
   $secondaryPercent.Text = "暂无"
   $primaryReset.Text = "重置时间 -"
   $secondaryReset.Text = ""
+  $secondaryReset.Left = $secondaryResetDefaultLeft
   $primaryBar.Percent = 0
   $secondaryBar.Percent = 0
 
@@ -903,6 +906,7 @@ function Update-Widget {
   } elseif ($null -ne $snapshot.resetCredits -and $snapshot.resetCredits.availableCount -gt 0) {
     $secondaryName.Text = "完整重置"
     $secondaryPercent.Text = "可用 $($snapshot.resetCredits.availableCount) 次"
+    $secondaryReset.Left = $secondaryResetDefaultLeft + 20
     $secondaryReset.Text = "Codex 账户额度"
   }
 
