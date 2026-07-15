@@ -2,43 +2,44 @@
 
 > English: Codex Quota Viewer Mini Window
 
-一个适用于 Windows 的 Codex 桌面小窗口，用于查看总 Token 使用量、今日 Token 使用量、5 小时额度、7 天额度和连续使用天数。
+一个适用于 Windows 的 Codex 桌面小窗口，用于查看总 Token 使用量、今日 Token 使用量、动态额度窗口、可用完整重置次数和连续使用天数。
 
-English: A small Windows desktop companion for viewing Codex lifetime and daily token usage, 5-hour and 7-day quota windows, and the current usage streak.
+English: A small Windows desktop companion for viewing Codex lifetime and daily token usage, dynamic quota windows, available full resets, and the current usage streak.
 
 ![Codex 额度查看小窗口预览](assets/preview-running.png)
 
 ## 安全与隐私说明 / Security & Privacy
 
-本工具会在本机读取 Codex 登录状态文件：
+本工具通过本机安装的 Codex CLI 启动短生命周期的 App Server：
 
 ```text
-%USERPROFILE%\.codex\auth.json
+codex app-server
 ```
 
-读取到的 `access_token` 只会作为 HTTPS 请求头发送到 `chatgpt.com`，用于读取当前账号的 Codex 使用统计。本工具还会通过 `127.0.0.1` 临时连接本机 Codex app-server，以读取额度窗口。
+程序使用官方 `stdio` 协议读取当前登录账户的使用统计和额度窗口。登录认证由 Codex 自身处理，小窗口不会直接读取、打印、保存或发送 `access_token`。
 
 本工具不会：
 
-- 在窗口、控制台或日志中输出 access token。
-- 将 access token 写入项目文件、缓存文件或配置文件。
-- 将 token 或使用统计发送到第三方服务器。
+- 读取或输出 Codex 的 access token。
+- 将登录凭据写入项目文件、缓存文件或日志。
+- 将 Token 使用统计发送到第三方服务器。
 - 注册开机自启动任务。
 
 本工具会读取本机 Codex session 日志作为额度数据的备用来源，但不会上传这些日志。启动后，小窗口进程会留在当前 Windows 会话中：Codex 关闭时隐藏，Codex 再次运行时显示。你可以从托盘菜单选择“退出”彻底关闭。
 
 建议运行前自行审查 [`scripts/Get-CodexQuotaSnapshot.ps1`](scripts/Get-CodexQuotaSnapshot.ps1) 和 [`scripts/Start-CodexQuotaWidget.ps1`](scripts/Start-CodexQuotaWidget.ps1)。
 
-English: The tool reads the existing Codex login token in memory and sends it only to the official `chatgpt.com` HTTPS host for profile statistics. It does not print, persist, log, or send the token to third parties. Local Codex session logs are fallback-only and are never uploaded.
+English: The widget uses the local Codex App Server over its official stdio transport. Authentication remains inside Codex; the widget does not directly read, print, persist, or transmit access tokens. Local session logs remain fallback-only and are never uploaded.
 
-> 注意：本项目不是 OpenAI 官方产品，使用的个人资料后台接口可能随 Codex 或 ChatGPT 更新而变化。
+> 注意：本项目不是 OpenAI 官方产品，Codex App Server 接口仍可能随 Codex 或 ChatGPT 更新而变化。
 >
-> English: This is not an official OpenAI product. The profile backend endpoint may change in future Codex or ChatGPT releases.
+> English: This is not an official OpenAI product. The Codex App Server contract may change in future releases.
 
 ## 功能 / Features
 
 - 显示总 Token 使用量和今日 Token 使用量。
-- 显示 5 小时、7 天额度剩余比例和重置时间。
+- 根据 Codex 返回的数据动态显示额度窗口名称、剩余比例和重置时间。
+- 当账户提供完整重置额度时显示可用次数。
 - 显示连续使用天数。
 - 手动刷新，并每 10 分钟自动强制刷新。
 - 重复点击桌面图标只保留一个窗口。
@@ -46,7 +47,7 @@ English: The tool reads the existing Codex login token in memory and sends it on
 - 支持本机私有自定义图片，不把图片上传到仓库。
 - 不估算费用，也不推断隐藏的绝对额度。
 
-English: Shows token statistics, quota windows, reset times, streak days, manual and 10-minute refresh, single-instance behavior, Codex-aware visibility, and optional local-only custom artwork.
+English: Shows account token statistics, dynamic quota windows, reset times and credits, streak days, manual and 10-minute refresh, single-instance behavior, Codex-aware visibility, and optional local-only custom artwork.
 
 ## 三步快速开始 / Quick Start
 
@@ -96,11 +97,11 @@ English: `Bypass` applies only to the launched PowerShell process and does not p
 
 | 数据 | 来源 |
 |---|---|
-| 总 Token、今日 Token、连续使用天数 | `https://chatgpt.com/backend-api/wham/profiles/me` |
-| 5 小时、7 天额度窗口 | 本机 Codex app-server：`account/rateLimits/read` |
+| 总 Token、今日 Token、连续使用天数 | 本机 Codex App Server：`account/usage/read` |
+| 动态额度窗口、重置时间、完整重置次数 | 本机 Codex App Server：`account/rateLimits/read` |
 | 备用额度数据 | `%USERPROFILE%\.codex\sessions\**\*.jsonl` |
 
-English: Profile statistics come from the ChatGPT backend on the official domain. Quota windows prefer the local Codex app-server, with local session files as fallback.
+English: Account statistics and dynamic quota windows come from the local Codex App Server. Local session files are used only as fallback data.
 
 ## 本机自定义素材 / Local Custom Assets
 
@@ -128,19 +129,19 @@ English: Public releases contain no third-party character artwork. Licensed pers
 
 ### 为什么窗口没有显示？
 
-请确认 Codex 正在运行。小窗口在 Codex 关闭时会自动隐藏。再次双击桌面快捷方式可以唤醒已有实例。
+请确认 ChatGPT 桌面应用中的 Codex 正在运行。小窗口在新版 Codex 主窗口关闭时会自动隐藏。再次双击桌面快捷方式可以唤醒已有实例。
 
 ### 为什么 Token 显示为空？
 
-先确认 Codex 已登录并正常联网，然后使用一次 Codex，再点击“刷新”。个人资料统计有时会有短暂延迟。
+先确认 ChatGPT 中的 Codex 已登录并正常联网，然后使用一次 Codex，再点击“刷新”。账户统计有时会有短暂延迟。
 
 ### 为什么提示“未找到 Codex 程序”？
 
 请确认 Windows 版 Codex 已安装。如果使用了非默认安装位置，可以设置 `CODEX_CLI_PATH` 指向 `codex.exe`。
 
-### 为什么读取个人资料失败？
+### 为什么读取账户数据失败？
 
-可能是网络异常、Codex 登录已过期，或个人资料后台接口发生变化。重新登录 Codex 后再刷新。
+可能是网络异常、Codex 登录已过期，或 App Server 接口发生变化。重新登录 Codex 后再刷新。
 
 ### 为什么额度窗口读取失败？
 
@@ -198,7 +199,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Build-Default
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Build-Release.ps1"
 ```
 
-后续维护可以考虑拆分 UI、绘图和数据访问模块；`v0.2.0` 不进行大规模 UI 重构。
+`v0.3.0` 使用官方 App Server 账户接口，并按返回时长动态生成额度名称。
 
 ## License
 

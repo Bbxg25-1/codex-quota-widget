@@ -602,7 +602,7 @@ $todayValue = New-Label "-" 22 160 356 24 13 "Bold" $colors.Ink
 $primaryPanel = New-RoundedPanel 22 190 356 48 $colors.CardSoft 12
 $secondaryPanel = New-RoundedPanel 22 244 356 48 $colors.CardSoft 12
 
-$primaryName = New-Label "5小时额度" 34 199 88 18 8 "Bold" $colors.Ink
+$primaryName = New-Label "额度窗口" 34 199 88 18 8 "Bold" $colors.Ink
 $primaryPercent = New-Label "剩余 --" 120 199 72 18 8 "Bold" $colors.CodexGreen
 $primaryBar = New-Object CodexQuotaWidget.PercentBar
 $primaryBar.Location = New-Object System.Drawing.Point(34, 222)
@@ -612,7 +612,7 @@ $primaryBar.BackColor = $colors.Track
 $primaryBar.Visible = $false
 $primaryReset = New-Label "重置时间 -" 174 199 200 18 7 "Regular" $colors.Muted
 
-$secondaryName = New-Label "7天额度" 34 253 88 18 8 "Bold" $colors.Ink
+$secondaryName = New-Label "其他额度" 34 253 88 18 8 "Bold" $colors.Ink
 $secondaryPercent = New-Label "剩余 --" 120 253 72 18 8 "Bold" $colors.CodexGreen
 $secondaryBar = New-Object CodexQuotaWidget.PercentBar
 $secondaryBar.Location = New-Object System.Drawing.Point(34, 276)
@@ -654,6 +654,7 @@ foreach ($control in $shiftedControls) {
   $control.Left = $control.Left + $layoutOffsetX
   $control.Top = $control.Top + 10
 }
+$secondaryResetDefaultLeft = $secondaryReset.Left
 
 $card.Visible = $false
 $primaryPanel.Visible = $false
@@ -826,7 +827,7 @@ function Update-Widget {
 
   if ($snapshot.status -ne "ok") {
     if ($null -ne $snapshot.profileUsage -and $snapshot.profileUsage.status -ne "ok") {
-      $status.Text = Get-CodexQuotaProfileMessage -Status $snapshot.profileUsage.status
+      $status.Text = Get-CodexQuotaAccountMessage -Status $snapshot.profileUsage.status
     } else {
       $status.Text = Get-CodexQuotaSnapshotMessage -Status $snapshot.status
     }
@@ -836,8 +837,11 @@ function Update-Widget {
     $secondaryBar.Percent = 0
     $primaryPercent.Text = "剩余 --"
     $secondaryPercent.Text = "剩余 --"
+    $primaryName.Text = "额度窗口"
+    $secondaryName.Text = "其他额度"
     $primaryReset.Text = "重置时间 -"
     $secondaryReset.Text = "重置时间 -"
+    $secondaryReset.Left = $secondaryResetDefaultLeft
     $threadLabel.Text = "上次请求 -"
     $sourceLabel.Text = ""
     $script:PrimaryRemaining = 0.0
@@ -846,11 +850,16 @@ function Update-Widget {
     return
   }
 
-  $primary = $snapshot.rateLimits.primary
-  $secondary = $snapshot.rateLimits.secondary
+  $quotaWindows = @($snapshot.quotaWindows)
+  if ($quotaWindows.Count -eq 0 -and $null -ne $snapshot.rateLimits) {
+    if ($null -ne $snapshot.rateLimits.primary) { $quotaWindows += $snapshot.rateLimits.primary }
+    if ($null -ne $snapshot.rateLimits.secondary) { $quotaWindows += $snapshot.rateLimits.secondary }
+  }
+  $primary = if ($quotaWindows.Count -gt 0) { $quotaWindows[0] } else { $null }
+  $secondary = if ($quotaWindows.Count -gt 1) { $quotaWindows[1] } else { $null }
   $profileUsage = $snapshot.profileUsage
   $hasProfileUsage = $null -ne $profileUsage -and $profileUsage.status -eq "ok"
-  $status.Text = "个人资料更新：$($snapshot.timestamp)"
+  $status.Text = "账户数据更新：$($snapshot.timestamp)"
 
   if ($hasProfileUsage) {
     $totalValue.Text = Format-Number $profileUsage.lifetimeTokens
@@ -859,15 +868,25 @@ function Update-Widget {
     $totalValue.Text = "-"
     $todayValue.Text = Format-Number $snapshot.todayUsage.totalTokens
     if ($null -ne $profileUsage) {
-      $status.Text = Get-CodexQuotaProfileMessage -Status $profileUsage.status
+      $status.Text = Get-CodexQuotaAccountMessage -Status $profileUsage.status
     }
   }
   $script:PrimaryRemaining = 0.0
   $script:SecondaryRemaining = 0.0
   $script:PrimaryBarColor = $colors.CodexGreen
   $script:SecondaryBarColor = $colors.CodexGreen
+  $primaryName.Text = "额度窗口"
+  $secondaryName.Text = "其他额度"
+  $primaryPercent.Text = "剩余 --"
+  $secondaryPercent.Text = "暂无"
+  $primaryReset.Text = "重置时间 -"
+  $secondaryReset.Text = ""
+  $secondaryReset.Left = $secondaryResetDefaultLeft
+  $primaryBar.Percent = 0
+  $secondaryBar.Percent = 0
 
   if ($null -ne $primary) {
+    $primaryName.Text = if ([string]::IsNullOrWhiteSpace([string]$primary.label)) { "额度窗口" } else { [string]$primary.label }
     Set-BarPalette $primaryBar $primary.remainingPercent
     $primaryBar.Percent = Percent-Or-Zero $primary.remainingPercent
     $script:PrimaryRemaining = Percent-Or-Zero $primary.remainingPercent
@@ -877,12 +896,18 @@ function Update-Widget {
   }
 
   if ($null -ne $secondary) {
+    $secondaryName.Text = if ([string]::IsNullOrWhiteSpace([string]$secondary.label)) { "额度窗口" } else { [string]$secondary.label }
     Set-BarPalette $secondaryBar $secondary.remainingPercent
     $secondaryBar.Percent = Percent-Or-Zero $secondary.remainingPercent
     $script:SecondaryRemaining = Percent-Or-Zero $secondary.remainingPercent
     $script:SecondaryBarColor = $secondaryBar.FillColor
     $secondaryPercent.Text = "剩余 $($secondary.remainingPercent)%"
     $secondaryReset.Text = "重置 $($secondary.resetsAtLocal)"
+  } elseif ($null -ne $snapshot.resetCredits -and $snapshot.resetCredits.availableCount -gt 0) {
+    $secondaryName.Text = "完整重置"
+    $secondaryPercent.Text = "可用 $($snapshot.resetCredits.availableCount) 次"
+    $secondaryReset.Left = $secondaryResetDefaultLeft + 20
+    $secondaryReset.Text = "Codex 账户额度"
   }
 
   if ($null -eq $primary -and $null -eq $secondary -and $snapshot.appServerStatus -notin @("ok", "not-requested")) {
@@ -893,7 +918,7 @@ function Update-Widget {
     $threadLabel.Text = "连续使用 $($profileUsage.currentStreakDays) 天"
     $sourceLabel.Text = ""
   } else {
-    $threadLabel.Text = "等待 Codex 个人资料统计"
+    $threadLabel.Text = "等待 Codex 账户统计"
     $sourceLabel.Text = ""
   }
   Refresh-Backdrop

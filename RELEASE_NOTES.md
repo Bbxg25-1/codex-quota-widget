@@ -1,3 +1,34 @@
+# v0.3.0 更新说明
+
+> English release notes follow the Chinese section.
+
+## 主要改进
+
+- 适配 Codex 并入 ChatGPT 桌面应用后的运行进程，识别 `OpenAI.Codex` 包中的可见 `ChatGPT.exe` 主窗口。
+- 总 Token、今日 Token 和连续使用天数改用官方 App Server `account/usage/read`。
+- 额度数据支持 `rateLimitsByLimitId`，按窗口分钟数动态生成“5小时额度”“7天额度”等名称。
+- 显示 `rateLimitResetCredits` 返回的可用完整重置次数。
+- App Server 通信从实验性本地 WebSocket 改为官方默认 `stdio`，并补全 `initialize` / `initialized` 生命周期。
+- 小窗口不再直接读取 Codex access token，也不再调用私有个人资料后台接口。
+- 保留手动刷新、每 10 分钟刷新、单实例、窗口拖动、本机私有素材和 session 降级数据。
+
+## 本机验证
+
+- Codex CLI `0.144.2` 可返回账户统计、单个 7 天额度窗口和完整重置次数。
+- 当前窗口会显示真实账户总 Token，并将 `10080` 分钟窗口标为“7天额度”。
+
+# v0.3.0 Release Notes
+
+## Highlights
+
+- Detects the visible ChatGPT desktop process hosted by the `OpenAI.Codex` package.
+- Uses official App Server `account/usage/read` for lifetime tokens, daily tokens, and streak days.
+- Supports `rateLimitsByLimitId`, duration-derived quota labels, and reset-credit counts.
+- Replaces experimental WebSocket transport with the default stdio lifecycle.
+- Removes direct access-token reads and the private profile backend request.
+
+---
+
 # v0.2.0 更新说明
 
 > English release notes follow the Chinese section.

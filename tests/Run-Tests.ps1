@@ -3,6 +3,7 @@
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $assetScript = Join-Path $repoRoot "scripts\WidgetAssets.ps1"
 $messageScript = Join-Path $repoRoot "scripts\WidgetMessages.ps1"
+$snapshotScript = Join-Path $repoRoot "scripts\Get-CodexQuotaSnapshot.ps1"
 
 function Assert-Equal {
   param(
@@ -34,6 +35,90 @@ function Assert-Contains {
 
 . $assetScript
 . $messageScript
+. $snapshotScript
+
+$codexDesktop = [pscustomobject]@{
+  ProcessName = "ChatGPT"
+  MainWindowHandle = [IntPtr]42
+  Path = "C:\Program Files\WindowsApps\OpenAI.Codex_26.707.9981.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe"
+}
+$classicDesktop = [pscustomobject]@{
+  ProcessName = "ChatGPT"
+  MainWindowHandle = [IntPtr]42
+  Path = "C:\Program Files\WindowsApps\OpenAI.ChatGPT-Desktop_1.2026.190.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe"
+}
+$codexWorker = [pscustomobject]@{
+  ProcessName = "codex"
+  MainWindowHandle = [IntPtr]::Zero
+  Path = "C:\Users\test\AppData\Local\OpenAI\Codex\bin\build\codex.exe"
+}
+$legacyCodex = [pscustomobject]@{
+  ProcessName = "Codex"
+  MainWindowHandle = [IntPtr]42
+  Path = "C:\Program Files\OpenAI\Codex\Codex.exe"
+}
+Assert-Equal (Test-CodexDesktopProcessRecord $codexDesktop) $true "current ChatGPT Codex desktop is detected"
+Assert-Equal (Test-CodexDesktopProcessRecord $classicDesktop) $false "ChatGPT Classic is excluded"
+Assert-Equal (Test-CodexDesktopProcessRecord $codexWorker) $false "background codex worker is excluded"
+Assert-Equal (Test-CodexDesktopProcessRecord $legacyCodex) $true "legacy visible Codex desktop is detected"
+
+Assert-Equal (Get-CodexQuotaWindowLabel -WindowMinutes 300) "5小时额度" "five-hour quota label"
+Assert-Equal (Get-CodexQuotaWindowLabel -WindowMinutes 10080) "7天额度" "seven-day quota label"
+Assert-Equal (Get-CodexQuotaWindowLabel -WindowMinutes 90) "90分钟额度" "custom-minute quota label"
+
+$todayDate = [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]::Now, $script:CodexQuotaDisplayTimeZone).ToString("yyyy-MM-dd")
+$usagePayload = [pscustomobject]@{
+  summary = [pscustomobject]@{
+    lifetimeTokens = 333993320
+    peakDailyTokens = 29779259
+    longestRunningTurnSec = 3587
+    currentStreakDays = 4
+    longestStreakDays = 18
+  }
+  dailyUsageBuckets = @(
+    [pscustomobject]@{ startDate = $todayDate; tokens = 7654321 },
+    [pscustomobject]@{ startDate = "2026-07-14"; tokens = 1234567 }
+  )
+}
+$accountUsage = ConvertFrom-CodexAccountUsageResult -Result $usagePayload
+Assert-Equal $accountUsage.status "ok" "account usage status"
+Assert-Equal $accountUsage.source "codex-app-server" "account usage source"
+Assert-Equal $accountUsage.lifetimeTokens 333993320 "account lifetime tokens"
+Assert-Equal $accountUsage.todayTokens 7654321 "account today tokens"
+Assert-Equal $accountUsage.currentStreakDays 4 "account streak days"
+
+$rateLimitPayload = [pscustomobject]@{
+  rateLimits = [pscustomobject]@{
+    limitId = "codex"
+    planType = "plus"
+    primary = [pscustomobject]@{ usedPercent = 9; windowDurationMins = 10080; resetsAt = 1784641726 }
+    secondary = $null
+    credits = [pscustomobject]@{ hasCredits = $false; balance = "0" }
+  }
+  rateLimitsByLimitId = [pscustomobject]@{
+    codex = [pscustomobject]@{
+      limitId = "codex"
+      limitName = $null
+      planType = "plus"
+      primary = [pscustomobject]@{ usedPercent = 9; windowDurationMins = 10080; resetsAt = 1784641726 }
+      secondary = $null
+      credits = [pscustomobject]@{ hasCredits = $false; balance = "0" }
+    }
+  }
+  rateLimitResetCredits = [pscustomobject]@{
+    availableCount = 2
+    credits = @(
+      [pscustomobject]@{ title = "Full reset" },
+      [pscustomobject]@{ title = "Full reset" }
+    )
+  }
+}
+$rateLimits = ConvertFrom-CodexRateLimitsResult -Result $rateLimitPayload
+Assert-Equal $rateLimits.status "ok" "rate-limit status"
+Assert-Equal $rateLimits.quotaWindows.Count 1 "single returned quota window"
+Assert-Equal $rateLimits.quotaWindows[0].label "7天额度" "duration-derived quota label"
+Assert-Equal $rateLimits.quotaWindows[0].remainingPercent 91 "quota remaining percent"
+Assert-Equal $rateLimits.resetCredits.availableCount 2 "available reset credits"
 
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("codex-quota-widget-tests-" + [Guid]::NewGuid().ToString("N"))
 $privateRoot = Join-Path $tempRoot "private"
@@ -71,12 +156,15 @@ try {
   Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-Assert-Contains (Get-CodexQuotaProfileMessage -Status "no-auth") "打开 Codex 并登录" "no-auth guidance"
+Assert-Contains (Get-CodexQuotaProfileMessage -Status "no-auth") "ChatGPT 中登录 Codex" "no-auth guidance"
 Assert-Contains (Get-CodexQuotaProfileMessage -Status "request-failed") "网络异常或登录已过期" "request failure guidance"
-Assert-Contains (Get-CodexQuotaProfileMessage -Status "no-stats") "暂未返回使用统计" "missing stats guidance"
+Assert-Contains (Get-CodexQuotaProfileMessage -Status "no-stats") "账户使用统计" "missing stats guidance"
 Assert-Contains (Get-CodexQuotaSnapshotMessage -Status "no-token-count-found") "使用一次 Codex 后再刷新" "missing token record guidance"
 Assert-Contains (Get-CodexQuotaAppServerMessage -Status "codex-not-found") "确认 Codex 已安装" "missing Codex guidance"
 Assert-Contains (Get-CodexQuotaAppServerMessage -Status "request-failed") "无法读取额度窗口" "app-server failure guidance"
+Assert-Contains (Get-CodexQuotaAccountMessage -Status "no-auth") "ChatGPT 中登录 Codex" "current account login guidance"
+Assert-Contains (Get-CodexQuotaAccountMessage -Status "request-failed") "Codex 账户数据" "current account failure guidance"
+Assert-Contains (Get-CodexQuotaAccountMessage -Status "no-stats") "账户使用统计" "current account stats guidance"
 
 $requiredFiles = @(
   "README.md",
@@ -102,9 +190,17 @@ Assert-Contains $readme "三步快速开始" "README quick start"
 Assert-Contains $readme "为什么使用 ExecutionPolicy Bypass" "README execution policy explanation"
 Assert-Contains $readme "常见问题" "README FAQ"
 Assert-Contains $readme "MIT License" "README license"
+Assert-Equal $readme.Contains("backend-api/wham/profiles/me") $false "README removes private profile endpoint"
+Assert-Contains $readme "account/usage/read" "README documents official account usage method"
+Assert-Contains $readme "动态额度窗口" "README documents dynamic quota windows"
 
 $manifest = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot ".codex-plugin\plugin.json") | ConvertFrom-Json
 Assert-Equal $manifest.interface.logo "./assets/codex-quota-widget.png" "manifest uses public logo"
+Assert-Contains $manifest.version "0.3.0+codex." "manifest v0.3.0 cachebuster"
+Assert-Equal $manifest.interface.longDescription.Contains("5 小时和 7 天") $false "manifest removes fixed quota-window promise"
+
+$buildSource = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "scripts\Build-Release.ps1")
+Assert-Contains $buildSource '[string]$Version = "0.3.0"' "release builder defaults to v0.3.0"
 
 $widgetSource = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "scripts\Start-CodexQuotaWidget.ps1")
 Assert-Equal $widgetSource.Contains('$logoBox') $false "widget has no top logo control"
@@ -113,6 +209,15 @@ Assert-Equal $widgetSource.Contains("class NativeDrag") $false "widget avoids fa
 Assert-Contains $widgetSource "[System.Windows.Forms.Control]::MousePosition" "widget uses screen-coordinate dragging"
 Assert-Contains $widgetSource '$script:dragOriginForm' "widget stores drag origin form position"
 Assert-Equal ($widgetSource.Contains('$form.Left = $form.Left +') -or $widgetSource.Contains('$form.Top = $form.Top +')) $false "widget avoids incremental scripted drag repositioning"
+Assert-Equal $widgetSource.Contains('New-Label "5小时额度"') $false "widget does not hard-code primary window label"
+Assert-Equal $widgetSource.Contains('New-Label "7天额度"') $false "widget does not hard-code secondary window label"
+Assert-Contains $widgetSource '$secondaryReset.Left = $secondaryResetDefaultLeft + 20' "reset-credit text has dedicated spacing"
+
+$snapshotSource = Get-Content -Raw -Encoding UTF8 $snapshotScript
+Assert-Equal $snapshotSource.Contains("backend-api/wham/profiles/me") $false "private profile endpoint is removed"
+Assert-Equal $snapshotSource.Contains('method = "account/usage/read"') $true "official account usage method is used"
+Assert-Equal $snapshotSource.Contains('method = "initialized"') $true "app-server initialized notification is sent"
+Assert-Equal $snapshotSource.Contains('"--listen"') $false "experimental websocket transport is removed"
 
 foreach ($scriptFile in Get-ChildItem -LiteralPath (Join-Path $repoRoot "scripts") -Filter "*.ps1" -File) {
   $bytes = [System.IO.File]::ReadAllBytes($scriptFile.FullName)
