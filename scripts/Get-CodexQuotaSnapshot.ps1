@@ -12,18 +12,43 @@ try {
 } catch {
   $script:CodexQuotaDisplayTimeZone = [System.TimeZoneInfo]::Local
 }
-$script:CodexProfileUsageCache = $null
-$script:CodexProfileUsageCacheAt = [DateTimeOffset]::MinValue
-$script:CodexRateLimitsCache = $null
-$script:CodexRateLimitsCacheAt = [DateTimeOffset]::MinValue
-$script:CodexRateLimitsLastStatus = "not-requested"
+$script:CodexAppServerCache = $null
+$script:CodexAppServerCacheAt = [DateTimeOffset]::MinValue
+$script:CodexAppServerLastStatus = "not-requested"
+
+function Test-CodexDesktopProcessRecord {
+  param([object]$ProcessRecord)
+
+  if ($null -eq $ProcessRecord -or [int64]$ProcessRecord.MainWindowHandle -eq 0) {
+    return $false
+  }
+
+  $processName = [string]$ProcessRecord.ProcessName
+  if ($processName -ieq "Codex") {
+    return $true
+  }
+
+  if ($processName -ine "ChatGPT") {
+    return $false
+  }
+
+  try {
+    $path = [string]$ProcessRecord.Path
+  } catch {
+    return $false
+  }
+
+  return -not [string]::IsNullOrWhiteSpace($path) -and $path -like "*OpenAI.Codex_*"
+}
 
 function Test-CodexProcess {
-  $process = Get-Process -ErrorAction SilentlyContinue |
-    Where-Object { $_.ProcessName -ieq "Codex" -or $_.ProcessName -ieq "codex" } |
-    Select-Object -First 1
+  foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
+    if (Test-CodexDesktopProcessRecord $process) {
+      return $true
+    }
+  }
 
-  return [bool]$process
+  return $false
 }
 
 function ConvertFrom-UnixSeconds {
@@ -102,28 +127,7 @@ function Get-LongValue {
   }
 }
 
-function Get-CodexAuthAccessToken {
-  param([string]$CodexHome)
-
-  $authPath = Join-Path $CodexHome "auth.json"
-  if (-not (Test-Path -LiteralPath $authPath)) {
-    return $null
-  }
-
-  try {
-    $auth = Get-Content -Raw -LiteralPath $authPath | ConvertFrom-Json -ErrorAction Stop
-    $token = $auth.tokens.access_token
-    if ([string]::IsNullOrWhiteSpace([string]$token)) {
-      return $null
-    }
-
-    return [string]$token
-  } catch {
-    return $null
-  }
-}
-
-function New-ProfileUsageResult {
+function New-AccountUsageResult {
   param(
     [string]$Status,
     [string]$Message = $null
@@ -131,7 +135,7 @@ function New-ProfileUsageResult {
 
   return [pscustomobject]@{
     status = $Status
-    source = "codex-profile"
+    source = "codex-app-server"
     message = $Message
     lifetimeTokens = $null
     todayTokens = $null
@@ -139,11 +143,58 @@ function New-ProfileUsageResult {
     peakDailyTokens = $null
     currentStreakDays = $null
     longestStreakDays = $null
+    longestRunningTurnSec = $null
     totalThreads = $null
     statsAsOf = $null
     generatedAt = $null
     generatedAtLocal = $null
     dailyUsageBuckets = @()
+  }
+}
+
+function ConvertFrom-CodexAccountUsageResult {
+  param([object]$Result)
+
+  if ($null -eq $Result -or $null -eq $Result.summary) {
+    return New-AccountUsageResult -Status "no-stats" -Message "Codex App Server 未返回账户统计"
+  }
+
+  $todayDate = [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]::Now, $script:CodexQuotaDisplayTimeZone).ToString("yyyy-MM-dd")
+  $todayTokens = [int64]0
+  $dailyBuckets = @()
+  foreach ($bucket in @($Result.dailyUsageBuckets)) {
+    if ($null -eq $bucket) {
+      continue
+    }
+
+    $bucketDate = [string]$bucket.startDate
+    $bucketTokens = Get-LongValue $bucket.tokens
+    $dailyBuckets += [pscustomobject]@{
+      startDate = $bucketDate
+      tokens = $bucketTokens
+    }
+    if ($bucketDate -eq $todayDate) {
+      $todayTokens = $bucketTokens
+    }
+  }
+
+  $generatedAt = [DateTimeOffset]::Now
+  return [pscustomobject]@{
+    status = "ok"
+    source = "codex-app-server"
+    message = $null
+    lifetimeTokens = Get-LongValue $Result.summary.lifetimeTokens
+    todayTokens = $todayTokens
+    todayDate = $todayDate
+    peakDailyTokens = Get-LongValue $Result.summary.peakDailyTokens
+    currentStreakDays = Get-LongValue $Result.summary.currentStreakDays
+    longestStreakDays = Get-LongValue $Result.summary.longestStreakDays
+    longestRunningTurnSec = Get-LongValue $Result.summary.longestRunningTurnSec
+    totalThreads = $null
+    statsAsOf = $generatedAt.ToString("o")
+    generatedAt = $generatedAt.ToString("o")
+    generatedAtLocal = [System.TimeZoneInfo]::ConvertTime($generatedAt, $script:CodexQuotaDisplayTimeZone).ToString("yyyy年MM月dd日 HH:mm:ss")
+    dailyUsageBuckets = $dailyBuckets
   }
 }
 
@@ -177,267 +228,276 @@ function Get-CodexCliPath {
   return $null
 }
 
-function Send-WebSocketJson {
-  param(
-    [System.Net.WebSockets.ClientWebSocket]$Socket,
-    [object]$Payload,
-    [System.Threading.CancellationToken]$CancellationToken
-  )
+function Get-CodexQuotaWindowLabel {
+  param([int]$WindowMinutes)
 
-  $json = $Payload | ConvertTo-Json -Depth 12 -Compress
-  $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
-  $segment = [System.ArraySegment[byte]]::new($bytes)
-  [void]$Socket.SendAsync($segment, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $CancellationToken).GetAwaiter().GetResult()
-}
-
-function Receive-WebSocketJson {
-  param(
-    [System.Net.WebSockets.ClientWebSocket]$Socket,
-    [System.Threading.CancellationToken]$CancellationToken
-  )
-
-  $buffer = New-Object byte[] 8192
-  $stream = New-Object System.IO.MemoryStream
-  try {
-    do {
-      $segment = [System.ArraySegment[byte]]::new($buffer)
-      $result = $Socket.ReceiveAsync($segment, $CancellationToken).GetAwaiter().GetResult()
-      if ($result.MessageType -eq [System.Net.WebSockets.WebSocketMessageType]::Close) {
-        return $null
-      }
-      if ($result.Count -gt 0) {
-        $stream.Write($buffer, 0, $result.Count)
-      }
-    } while (-not $result.EndOfMessage)
-
-    $text = [System.Text.Encoding]::UTF8.GetString($stream.ToArray())
-    if ([string]::IsNullOrWhiteSpace($text)) {
-      return $null
-    }
-
-    return $text | ConvertFrom-Json -ErrorAction Stop
-  } finally {
-    $stream.Dispose()
+  if ($WindowMinutes -le 0) {
+    return "额度窗口"
   }
+  if (($WindowMinutes % 1440) -eq 0) {
+    return "$([int]($WindowMinutes / 1440))天额度"
+  }
+  if (($WindowMinutes % 60) -eq 0) {
+    return "$([int]($WindowMinutes / 60))小时额度"
+  }
+  return "${WindowMinutes}分钟额度"
 }
 
-function New-AppServerRateLimitWindow {
-  param([object]$Window)
+function ConvertFrom-CodexRateLimitWindow {
+  param(
+    [object]$Window,
+    [string]$LimitId,
+    [string]$LimitName,
+    [string]$WindowKind
+  )
 
   if ($null -eq $Window) {
     return $null
   }
 
-  return [pscustomobject]@{
+  $snapshot = New-RateLimitSnapshot ([pscustomobject]@{
     used_percent = $Window.usedPercent
     window_minutes = $Window.windowDurationMins
     resets_at = $Window.resetsAt
+  })
+  $label = if (-not [string]::IsNullOrWhiteSpace($LimitName)) {
+    $LimitName
+  } else {
+    Get-CodexQuotaWindowLabel -WindowMinutes ([int]$Window.windowDurationMins)
+  }
+
+  return [pscustomobject]@{
+    limitId = $LimitId
+    limitName = $LimitName
+    windowKind = $WindowKind
+    label = $label
+    usedPercent = $snapshot.usedPercent
+    remainingPercent = $snapshot.remainingPercent
+    windowMinutes = $snapshot.windowMinutes
+    resetsAtUnix = $snapshot.resetsAtUnix
+    resetsAtLocal = $snapshot.resetsAtLocal
+    isStale = $snapshot.isStale
   }
 }
 
-function Get-CodexAppServerRateLimits {
+function ConvertFrom-CodexRateLimitsResult {
+  param([object]$Result)
+
+  if ($null -eq $Result) {
+    return [pscustomobject]@{
+      status = "no-stats"
+      source = "codex-app-server"
+      planType = $null
+      quotaWindows = @()
+      rateLimits = $null
+      resetCredits = [pscustomobject]@{ availableCount = 0; credits = @() }
+      rateLimitReachedType = $null
+    }
+  }
+
+  $limitBuckets = @()
+  if ($null -ne $Result.rateLimitsByLimitId) {
+    foreach ($property in @($Result.rateLimitsByLimitId.PSObject.Properties)) {
+      if ($null -ne $property.Value) {
+        $limitBuckets += $property.Value
+      }
+    }
+  }
+  if ($limitBuckets.Count -eq 0 -and $null -ne $Result.rateLimits) {
+    $limitBuckets += $Result.rateLimits
+  }
+
+  $quotaWindows = @()
+  foreach ($bucket in $limitBuckets) {
+    $quotaWindows += @(ConvertFrom-CodexRateLimitWindow -Window $bucket.primary -LimitId ([string]$bucket.limitId) -LimitName ([string]$bucket.limitName) -WindowKind "primary")
+    $quotaWindows += @(ConvertFrom-CodexRateLimitWindow -Window $bucket.secondary -LimitId ([string]$bucket.limitId) -LimitName ([string]$bucket.limitName) -WindowKind "secondary")
+  }
+  $quotaWindows = @($quotaWindows | Where-Object { $null -ne $_ })
+
+  $firstBucket = if ($limitBuckets.Count -gt 0) { $limitBuckets[0] } else { $null }
+  $primary = if ($quotaWindows.Count -gt 0) { $quotaWindows[0] } else { $null }
+  $secondary = if ($quotaWindows.Count -gt 1) { $quotaWindows[1] } else { $null }
+  $resetCredits = [pscustomobject]@{
+    availableCount = Get-LongValue $Result.rateLimitResetCredits.availableCount
+    credits = @($Result.rateLimitResetCredits.credits)
+  }
+
+  return [pscustomobject]@{
+    status = if ($quotaWindows.Count -gt 0) { "ok" } else { "no-stats" }
+    source = "codex-app-server"
+    planType = if ($null -ne $firstBucket) { $firstBucket.planType } else { $Result.rateLimits.planType }
+    quotaWindows = $quotaWindows
+    rateLimits = if ($null -ne $firstBucket) {
+      [pscustomobject]@{
+        limitId = $firstBucket.limitId
+        primary = $primary
+        secondary = $secondary
+        credits = $firstBucket.credits
+      }
+    } else {
+      $null
+    }
+    resetCredits = $resetCredits
+    rateLimitReachedType = $Result.rateLimitReachedType
+  }
+}
+
+function Write-CodexAppServerMessage {
+  param(
+    [System.IO.StreamWriter]$Writer,
+    [object]$Payload
+  )
+
+  $Writer.WriteLine(($Payload | ConvertTo-Json -Depth 12 -Compress))
+  $Writer.Flush()
+}
+
+function Read-CodexAppServerMessage {
+  param(
+    [System.Diagnostics.Process]$Process,
+    [int]$TimeoutMilliseconds
+  )
+
+  $readTask = $Process.StandardOutput.ReadLineAsync()
+  if (-not $readTask.Wait([Math]::Max(1, $TimeoutMilliseconds))) {
+    throw "Codex App Server response timed out"
+  }
+  $line = $readTask.Result
+  if ($null -eq $line) {
+    throw "Codex App Server closed its output stream"
+  }
+  if ([string]::IsNullOrWhiteSpace($line)) {
+    return $null
+  }
+  return $line | ConvertFrom-Json -ErrorAction Stop
+}
+
+function Get-CodexAppServerSnapshot {
   param(
     [int]$CacheSeconds = 600,
     [switch]$ForceRefresh
   )
 
   $now = [DateTimeOffset]::Now
-  if (-not $ForceRefresh -and
-      $null -ne $script:CodexRateLimitsCache -and
-      ($now - $script:CodexRateLimitsCacheAt).TotalSeconds -lt $CacheSeconds) {
-    $script:CodexRateLimitsLastStatus = "ok"
-    return $script:CodexRateLimitsCache
+  if (-not $ForceRefresh -and $null -ne $script:CodexAppServerCache -and
+      ($now - $script:CodexAppServerCacheAt).TotalSeconds -lt $CacheSeconds) {
+    $script:CodexAppServerLastStatus = $script:CodexAppServerCache.status
+    return $script:CodexAppServerCache
   }
-
-  if ($null -eq $script:CodexRateLimitsCache -and -not $ForceRefresh) {
-    $script:CodexRateLimitsLastStatus = "not-requested"
+  if (-not $ForceRefresh -and $null -eq $script:CodexAppServerCache) {
+    $script:CodexAppServerLastStatus = "not-requested"
     return $null
   }
 
   $codexCli = Get-CodexCliPath
   if ([string]::IsNullOrWhiteSpace($codexCli)) {
-    $script:CodexRateLimitsLastStatus = "codex-not-found"
-    return $script:CodexRateLimitsCache
+    $script:CodexAppServerLastStatus = "codex-not-found"
+    return $script:CodexAppServerCache
   }
 
-  $port = Get-Random -Minimum 52000 -Maximum 59000
-  $listenUri = "ws://127.0.0.1:$port"
   $process = $null
-  $socket = $null
-  $cts = $null
-
   try {
-    $process = Start-Process -FilePath $codexCli -ArgumentList @("app-server", "--listen", $listenUri) -WindowStyle Hidden -PassThru
-    Start-Sleep -Milliseconds 1800
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $codexCli
+    $startInfo.Arguments = "app-server"
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardInput = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.CreateNoWindow = $true
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo = $startInfo
+    if (-not $process.Start()) {
+      throw "Codex App Server failed to start"
+    }
 
-    $socket = New-Object System.Net.WebSockets.ClientWebSocket
-    $cts = New-Object System.Threading.CancellationTokenSource
-    $cts.CancelAfter(15000)
-    $socket.ConnectAsync([Uri]$listenUri, $cts.Token).GetAwaiter().GetResult()
-
-    Send-WebSocketJson -Socket $socket -CancellationToken $cts.Token -Payload @{
+    Write-CodexAppServerMessage -Writer $process.StandardInput -Payload @{
       id = 1
       method = "initialize"
       params = @{
-        clientInfo = @{
-          name = "codex-quota-widget"
-          version = "0.2.0"
-        }
+        clientInfo = @{ name = "codex-quota-widget"; version = "0.3.0" }
         capabilities = $null
       }
     }
-    Send-WebSocketJson -Socket $socket -CancellationToken $cts.Token -Payload @{
+
+    $deadline = [DateTimeOffset]::Now.AddSeconds(20)
+    $initialized = $false
+    while (-not $initialized) {
+      $remaining = [int][Math]::Max(1, ($deadline - [DateTimeOffset]::Now).TotalMilliseconds)
+      $message = Read-CodexAppServerMessage -Process $process -TimeoutMilliseconds $remaining
+      if ($null -ne $message -and $message.id -eq 1) {
+        if ($null -ne $message.error) {
+          throw [string]$message.error.message
+        }
+        $initialized = $true
+      }
+    }
+
+    Write-CodexAppServerMessage -Writer $process.StandardInput -Payload @{
+      method = "initialized"
+      params = @{}
+    }
+    Write-CodexAppServerMessage -Writer $process.StandardInput -Payload @{
       id = 2
+      method = "account/usage/read"
+    }
+    Write-CodexAppServerMessage -Writer $process.StandardInput -Payload @{
+      id = 3
       method = "account/rateLimits/read"
     }
 
-    $rateLimitPayload = $null
-    while ($null -eq $rateLimitPayload) {
-      $message = Receive-WebSocketJson -Socket $socket -CancellationToken $cts.Token
+    $usageResponse = $null
+    $rateLimitsResponse = $null
+    while ($null -eq $usageResponse -or $null -eq $rateLimitsResponse) {
+      $remaining = [int][Math]::Max(1, ($deadline - [DateTimeOffset]::Now).TotalMilliseconds)
+      $message = Read-CodexAppServerMessage -Process $process -TimeoutMilliseconds $remaining
       if ($null -eq $message) {
-        break
-      }
-
-      if ($message.id -eq 2) {
-        $rateLimitPayload = $message.result.rateLimits
-      }
-    }
-
-    if ($null -eq $rateLimitPayload) {
-      return $script:CodexRateLimitsCache
-    }
-
-    $result = [pscustomobject]@{
-      status = "ok"
-      source = "codex-app-server"
-      planType = $rateLimitPayload.planType
-      rateLimits = [pscustomobject]@{
-        limitId = $rateLimitPayload.limitId
-        primary = New-RateLimitSnapshot (New-AppServerRateLimitWindow $rateLimitPayload.primary)
-        secondary = New-RateLimitSnapshot (New-AppServerRateLimitWindow $rateLimitPayload.secondary)
-        credits = $rateLimitPayload.credits
-      }
-    }
-
-    $script:CodexRateLimitsCache = $result
-    $script:CodexRateLimitsCacheAt = $now
-    $script:CodexRateLimitsLastStatus = "ok"
-    return $result
-  } catch {
-    $script:CodexRateLimitsLastStatus = "request-failed"
-    return $script:CodexRateLimitsCache
-  } finally {
-    if ($null -ne $socket) {
-      try {
-        if ($socket.State -eq [System.Net.WebSockets.WebSocketState]::Open) {
-          $closeCts = New-Object System.Threading.CancellationTokenSource
-          $closeCts.CancelAfter(1000)
-          [void]$socket.CloseAsync([System.Net.WebSockets.WebSocketCloseStatus]::NormalClosure, "done", $closeCts.Token).GetAwaiter().GetResult()
-          $closeCts.Dispose()
-        }
-      } catch {
-      }
-      $socket.Dispose()
-    }
-    if ($null -ne $cts) {
-      $cts.Dispose()
-    }
-    if ($null -ne $process -and -not $process.HasExited) {
-      Stop-Process -Id $process.Id -Force
-    }
-  }
-}
-
-function Get-CodexProfileUsage {
-  param(
-    [string]$CodexHome,
-    [int]$CacheSeconds = 600,
-    [switch]$ForceRefresh
-  )
-
-  $now = [DateTimeOffset]::Now
-  if (-not $ForceRefresh -and
-      $null -ne $script:CodexProfileUsageCache -and
-      ($now - $script:CodexProfileUsageCacheAt).TotalSeconds -lt $CacheSeconds) {
-    return $script:CodexProfileUsageCache
-  }
-
-  $token = Get-CodexAuthAccessToken -CodexHome $CodexHome
-  if ($null -eq $token) {
-    $result = New-ProfileUsageResult -Status "no-auth" -Message "未找到 Codex 登录令牌"
-    $script:CodexProfileUsageCache = $result
-    $script:CodexProfileUsageCacheAt = $now
-    return $result
-  }
-
-  try {
-    $headers = @{
-      Authorization = "Bearer $token"
-      Accept = "application/json"
-      "User-Agent" = "CodexQuotaWidget/0.2"
-    }
-
-    $response = Invoke-RestMethod `
-      -Uri "https://chatgpt.com/backend-api/wham/profiles/me" `
-      -Headers $headers `
-      -Method Get `
-      -TimeoutSec 20
-
-    $stats = $response.stats
-    if ($null -eq $stats) {
-      $result = New-ProfileUsageResult -Status "no-stats" -Message "个人资料未返回统计字段"
-      $script:CodexProfileUsageCache = $result
-      $script:CodexProfileUsageCacheAt = $now
-      return $result
-    }
-
-    $todayDate = [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]::Now, $script:CodexQuotaDisplayTimeZone).ToString("yyyy-MM-dd")
-    $todayTokens = [int64]0
-    $dailyBuckets = @()
-
-    foreach ($bucket in @($stats.daily_usage_buckets)) {
-      if ($null -eq $bucket) {
         continue
       }
-
-      $bucketDate = [string]$bucket.start_date
-      $bucketTokens = Get-LongValue $bucket.tokens
-      $dailyBuckets += [pscustomobject]@{
-        startDate = $bucketDate
-        tokens = $bucketTokens
-      }
-
-      if ($bucketDate -eq $todayDate) {
-        $todayTokens = $bucketTokens
+      if ($message.id -eq 2) {
+        $usageResponse = $message
+      } elseif ($message.id -eq 3) {
+        $rateLimitsResponse = $message
       }
     }
 
-    $generatedAtLocal = ConvertTo-CodexQuotaDisplayText $response.metadata.generated_at
+    $accountUsage = if ($null -ne $usageResponse.result) {
+      ConvertFrom-CodexAccountUsageResult -Result $usageResponse.result
+    } else {
+      New-AccountUsageResult -Status "request-failed" -Message ([string]$usageResponse.error.message)
+    }
+    $rateLimits = if ($null -ne $rateLimitsResponse.result) {
+      ConvertFrom-CodexRateLimitsResult -Result $rateLimitsResponse.result
+    } else {
+      ConvertFrom-CodexRateLimitsResult -Result $null
+    }
+
     $result = [pscustomobject]@{
-      status = "ok"
-      source = "codex-profile"
-      message = $null
-      lifetimeTokens = Get-LongValue $stats.lifetime_tokens
-      todayTokens = $todayTokens
-      todayDate = $todayDate
-      peakDailyTokens = Get-LongValue $stats.peak_daily_tokens
-      currentStreakDays = Get-LongValue $stats.current_streak_days
-      longestStreakDays = Get-LongValue $stats.longest_streak_days
-      totalThreads = Get-LongValue $stats.total_threads
-      statsAsOf = $response.metadata.stats_as_of
-      generatedAt = $response.metadata.generated_at
-      generatedAtLocal = $generatedAtLocal
-      dailyUsageBuckets = $dailyBuckets
+      status = if ($accountUsage.status -eq "ok" -or $rateLimits.status -eq "ok") { "ok" } else { "request-failed" }
+      accountUsage = $accountUsage
+      rateLimits = $rateLimits
     }
-
-    $script:CodexProfileUsageCache = $result
-    $script:CodexProfileUsageCacheAt = $now
+    $script:CodexAppServerCache = $result
+    $script:CodexAppServerCacheAt = $now
+    $script:CodexAppServerLastStatus = $result.status
     return $result
   } catch {
-    $result = New-ProfileUsageResult -Status "request-failed" -Message "Codex profile request failed"
-    $script:CodexProfileUsageCache = $result
-    $script:CodexProfileUsageCacheAt = $now
-    return $result
+    $script:CodexAppServerLastStatus = "request-failed"
+    if ($null -ne $script:CodexAppServerCache) {
+      return $script:CodexAppServerCache
+    }
+    return [pscustomobject]@{
+      status = "request-failed"
+      accountUsage = New-AccountUsageResult -Status "request-failed" -Message $_.Exception.Message
+      rateLimits = ConvertFrom-CodexRateLimitsResult -Result $null
+    }
+  } finally {
+    if ($null -ne $process) {
+      try { $process.StandardInput.Close() } catch {}
+      if (-not $process.HasExited) {
+        try { $process.Kill() } catch {}
+      }
+      $process.Dispose()
+    }
   }
 }
 
@@ -468,6 +528,7 @@ function New-RateLimitSnapshot {
   }
 
   return [pscustomobject]@{
+    label = Get-CodexQuotaWindowLabel -WindowMinutes ([int]$Limit.window_minutes)
     usedPercent = $used
     remainingPercent = $remaining
     windowMinutes = $Limit.window_minutes
@@ -700,8 +761,13 @@ function Get-CodexQuotaSnapshot {
 
   $sessionsRoot = Join-Path $CodexHome "sessions"
   $latest = Get-LatestTokenCountEvent -SessionsRoot $sessionsRoot -MaxFiles $MaxFiles -TailLines $TailLines
-  $profileUsage = Get-CodexProfileUsage -CodexHome $CodexHome -ForceRefresh:$ForceProfileRefresh
-  $appServerRateLimits = Get-CodexAppServerRateLimits -ForceRefresh:$ForceProfileRefresh
+  $appServerSnapshot = Get-CodexAppServerSnapshot -ForceRefresh:$ForceProfileRefresh
+  $profileUsage = if ($null -ne $appServerSnapshot) {
+    $appServerSnapshot.accountUsage
+  } else {
+    New-AccountUsageResult -Status "not-requested" -Message "等待刷新 Codex 账户统计"
+  }
+  $appServerRateLimitResult = if ($null -ne $appServerSnapshot) { $appServerSnapshot.rateLimits } else { $null }
   $hasProfileUsage = $profileUsage.status -eq "ok"
   $localTotals = $null
   $todayTotals = $null
@@ -713,7 +779,7 @@ function Get-CodexQuotaSnapshot {
       cachedInputTokens = $null
       outputTokens = $null
       reasoningOutputTokens = $null
-      source = "codex-profile"
+      source = "codex-app-server"
     }
   } else {
     $localTotals = Get-LocalTokenTotals -SessionsRoot $sessionsRoot -TailLines $TotalTailLines
@@ -727,9 +793,12 @@ function Get-CodexQuotaSnapshot {
       status = if ($hasProfileUsage) { "ok" } else { "no-token-count-found" }
       sourceFile = $null
       timestamp = $profileUsage.generatedAtLocal
-      appServerStatus = $script:CodexRateLimitsLastStatus
-      rateLimitSource = if ($null -ne $appServerRateLimits) { $appServerRateLimits.source } else { $null }
-      rateLimits = if ($null -ne $appServerRateLimits) { $appServerRateLimits.rateLimits } else { $null }
+      appServerStatus = $script:CodexAppServerLastStatus
+      rateLimitSource = if ($null -ne $appServerRateLimitResult) { $appServerRateLimitResult.source } else { $null }
+      rateLimits = if ($null -ne $appServerRateLimitResult) { $appServerRateLimitResult.rateLimits } else { $null }
+      quotaWindows = if ($null -ne $appServerRateLimitResult) { @($appServerRateLimitResult.quotaWindows) } else { @() }
+      resetCredits = if ($null -ne $appServerRateLimitResult) { $appServerRateLimitResult.resetCredits } else { $null }
+      planType = if ($null -ne $appServerRateLimitResult) { $appServerRateLimitResult.planType } else { $null }
       tokenUsage = $null
       profileUsage = $profileUsage
       localTotals = $localTotals
@@ -759,9 +828,19 @@ function Get-CodexQuotaSnapshot {
     secondary = New-RateLimitSnapshot $event.payload.rate_limits.secondary
     credits = $event.payload.rate_limits.credits
   }
-  if ($null -ne $appServerRateLimits -and $appServerRateLimits.status -eq "ok") {
-    $rateLimitSource = $appServerRateLimits.source
-    $rateLimits = $appServerRateLimits.rateLimits
+  $quotaWindows = @()
+  if ($null -ne $rateLimits.primary) { $quotaWindows += $rateLimits.primary }
+  if ($null -ne $rateLimits.secondary) { $quotaWindows += $rateLimits.secondary }
+  $resetCredits = $null
+  $planType = $null
+  $rateLimitReachedType = $event.payload.rate_limits.rate_limit_reached_type
+  if ($null -ne $appServerRateLimitResult -and $appServerRateLimitResult.status -eq "ok") {
+    $rateLimitSource = $appServerRateLimitResult.source
+    $rateLimits = $appServerRateLimitResult.rateLimits
+    $quotaWindows = @($appServerRateLimitResult.quotaWindows)
+    $resetCredits = $appServerRateLimitResult.resetCredits
+    $planType = $appServerRateLimitResult.planType
+    $rateLimitReachedType = $appServerRateLimitResult.rateLimitReachedType
   }
 
   return [pscustomobject]@{
@@ -769,10 +848,13 @@ function Get-CodexQuotaSnapshot {
     status = "ok"
     sourceFile = $latest.file
     timestamp = $timestampLocal
-    appServerStatus = $script:CodexRateLimitsLastStatus
-    rateLimitReachedType = $event.payload.rate_limits.rate_limit_reached_type
+    appServerStatus = $script:CodexAppServerLastStatus
+    rateLimitReachedType = $rateLimitReachedType
     rateLimitSource = $rateLimitSource
     rateLimits = $rateLimits
+    quotaWindows = $quotaWindows
+    resetCredits = $resetCredits
+    planType = $planType
     tokenUsage = [pscustomobject]@{
       total = $event.payload.info.total_token_usage
       last = $event.payload.info.last_token_usage
@@ -790,21 +872,18 @@ if ($MyInvocation.InvocationName -ne ".") {
   if ($Json) {
     $snapshot | ConvertTo-Json -Depth 12
   } else {
-    $primary = $snapshot.rateLimits.primary
-    $secondary = $snapshot.rateLimits.secondary
-
     "Codex 是否运行：$($snapshot.codexRunning)"
     "状态：$($snapshot.status)"
-    "个人资料更新时间：$($snapshot.timestamp)"
+    "账户统计更新时间：$($snapshot.timestamp)"
     if ($null -ne $snapshot.profileUsage -and $snapshot.profileUsage.status -eq "ok") {
       "总 Token 使用量：$($snapshot.profileUsage.lifetimeTokens)"
     }
     "今日使用 Token：$($snapshot.todayUsage.totalTokens)"
-    if ($null -ne $primary) {
-      "5小时额度窗口：剩余 $($primary.remainingPercent)%，重置时间 $($primary.resetsAtLocal)"
+    foreach ($window in @($snapshot.quotaWindows)) {
+      "$($window.label)：剩余 $($window.remainingPercent)%，重置时间 $($window.resetsAtLocal)"
     }
-    if ($null -ne $secondary) {
-      "7天额度窗口：剩余 $($secondary.remainingPercent)%，重置时间 $($secondary.resetsAtLocal)"
+    if ($null -ne $snapshot.resetCredits -and $snapshot.resetCredits.availableCount -gt 0) {
+      "可用完整重置：$($snapshot.resetCredits.availableCount) 次"
     }
   }
 }

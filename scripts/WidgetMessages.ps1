@@ -3,16 +3,35 @@
 
   switch ($Status) {
     "no-auth" {
-      return "未检测到 Codex 登录状态，请先打开 Codex 并登录。"
+      return "未检测到 Codex 登录状态，请先在 ChatGPT 中登录 Codex。"
     }
     "request-failed" {
-      return "读取个人资料失败，可能是网络异常或登录已过期。"
+      return "读取 Codex 账户数据失败，可能是网络异常或登录已过期。"
     }
     "no-stats" {
-      return "Codex 个人资料暂未返回使用统计，请稍后刷新。"
+      return "Codex 暂未返回账户使用统计，请稍后刷新。"
     }
     default {
-      return "暂时无法读取 Codex 个人资料，请稍后刷新。"
+      return "暂时无法读取 Codex 账户数据，请稍后刷新。"
+    }
+  }
+}
+
+function Get-CodexQuotaAccountMessage {
+  param([string]$Status)
+
+  switch ($Status) {
+    "no-auth" {
+      return "未检测到 Codex 登录状态，请先在 ChatGPT 中登录 Codex。"
+    }
+    "request-failed" {
+      return "读取 Codex 账户数据失败，可能是网络异常或登录已过期。"
+    }
+    "no-stats" {
+      return "Codex 暂未返回账户使用统计，请稍后刷新。"
+    }
+    default {
+      return "暂时无法读取 Codex 账户数据，请稍后刷新。"
     }
   }
 }
@@ -45,4 +64,3 @@ function Get-CodexQuotaAppServerMessage {
     }
   }
 }
-
