@@ -5,7 +5,13 @@
 $scriptPath = Join-Path $PSScriptRoot "Start-CodexQuotaWidget.ps1"
 $pluginRoot = Split-Path -Parent $PSScriptRoot
 $assetsRoot = Join-Path $pluginRoot "assets"
+. (Join-Path $PSScriptRoot "WidgetLocalization.ps1")
 . (Join-Path $PSScriptRoot "WidgetAssets.ps1")
+$language = Resolve-CodexQuotaLanguage
+if (-not $PSBoundParameters.ContainsKey("ShortcutName")) {
+  $ShortcutName = "$(Get-CodexQuotaText -Key "shortcut.name" -Language $language).lnk"
+}
+
 $iconPath = Get-CodexQuotaAssetPath `
   -BundledAssetsRoot $assetsRoot `
   -PrivateFileNames @("icon.ico") `

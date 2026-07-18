@@ -95,6 +95,8 @@ $chineseKeys = @(Get-CodexQuotaLocalizationKeys -Language "zh-CN" | Sort-Object)
 Assert-Equal ($englishKeys -join "|") ($chineseKeys -join "|") "localization dictionaries have matching keys"
 Assert-Equal (Get-CodexQuotaWindowLabel -WindowMinutes 300 -Language "en") "5-hour quota" "English five-hour quota label"
 Assert-Equal (Get-CodexQuotaWindowLabel -WindowMinutes 10080 -Language "zh-CN") "7天额度" "Chinese seven-day quota label"
+Assert-Equal ((Get-CodexQuotaText -Key "quota.remaining" -Language "en") -f 52) "52% left" "English remaining quota"
+Assert-Equal ((Get-CodexQuotaText -Key "status.streak" -Language "zh-CN") -f 17) "连续使用 17 天" "Chinese streak"
 
 $todayDate = [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]::Now, $script:CodexQuotaDisplayTimeZone).ToString("yyyy-MM-dd")
 $usagePayload = [pscustomobject]@{
@@ -234,6 +236,7 @@ $buildSource = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "scripts\Bui
 Assert-Contains $buildSource '[string]$Version = "0.3.0"' "release builder defaults to v0.3.0"
 
 $widgetSource = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "scripts\Start-CodexQuotaWidget.ps1")
+$installerSource = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "scripts\Install-DesktopShortcut.ps1")
 Assert-Equal $widgetSource.Contains('$logoBox') $false "widget has no top logo control"
 Assert-Equal $widgetSource.Contains('柔粉模式') $false "widget has no mode badge"
 Assert-Equal $widgetSource.Contains("class NativeDrag") $false "widget avoids failed native drag helper"
@@ -243,6 +246,16 @@ Assert-Equal ($widgetSource.Contains('$form.Left = $form.Left +') -or $widgetSou
 Assert-Equal $widgetSource.Contains('New-Label "5小时额度"') $false "widget does not hard-code primary window label"
 Assert-Equal $widgetSource.Contains('New-Label "7天额度"') $false "widget does not hard-code secondary window label"
 Assert-Contains $widgetSource '$secondaryReset.Left = $secondaryResetDefaultLeft + 20' "reset-credit text has dedicated spacing"
+Assert-Contains $widgetSource 'WidgetLocalization.ps1' "widget sources localization"
+Assert-Contains $widgetSource '$script:CodexQuotaLanguage = Resolve-CodexQuotaLanguage' "widget resolves language once"
+Assert-Contains $widgetSource 'Get-CodexQuotaText -Key "action.refresh"' "widget localizes refresh action"
+Assert-Contains $widgetSource 'Get-CodexQuotaWindowLabel -WindowMinutes $primary.windowMinutes -Language $script:CodexQuotaLanguage' "widget localizes primary quota label"
+Assert-Equal $widgetSource.Contains('New-Label "CODEX 额度"') $false "widget removes embedded Chinese kicker"
+Assert-Equal $widgetSource.Contains('$refreshButton.Text = "刷新"') $false "widget removes embedded Chinese refresh action"
+Assert-Contains $installerSource 'WidgetLocalization.ps1' "installer sources localization"
+Assert-Contains $installerSource 'Get-CodexQuotaText -Key "shortcut.name"' "installer localizes shortcut name"
+Assert-Contains $installerSource 'Get-CodexQuotaText -Key "shortcut.description"' "installer localizes shortcut description"
+Assert-Contains $installerSource '$PSBoundParameters.ContainsKey("ShortcutName")' "installer preserves explicitly bound shortcut name"
 
 $snapshotSource = Get-Content -Raw -Encoding UTF8 $snapshotScript
 Assert-Equal $snapshotSource.Contains("backend-api/wham/profiles/me") $false "private profile endpoint is removed"
