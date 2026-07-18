@@ -6,12 +6,19 @@
   [int]$TailLines = 1200
 )
 
-$script:CodexQuotaDisplayTimeZone = $null
-try {
-  $script:CodexQuotaDisplayTimeZone = [System.TimeZoneInfo]::FindSystemTimeZoneById("China Standard Time")
-} catch {
-  $script:CodexQuotaDisplayTimeZone = [System.TimeZoneInfo]::Local
+function Resolve-CodexQuotaDisplayTimeZone {
+  param([string]$TimeZoneId = $env:CODEX_QUOTA_TIMEZONE)
+
+  if (-not [string]::IsNullOrWhiteSpace($TimeZoneId)) {
+    try {
+      return [System.TimeZoneInfo]::FindSystemTimeZoneById($TimeZoneId.Trim())
+    } catch {
+    }
+  }
+
+  return [System.TimeZoneInfo]::Local
 }
+$script:CodexQuotaDisplayTimeZone = Resolve-CodexQuotaDisplayTimeZone
 $script:CodexAppServerCache = $null
 $script:CodexAppServerCacheAt = [DateTimeOffset]::MinValue
 $script:CodexAppServerLastStatus = "not-requested"

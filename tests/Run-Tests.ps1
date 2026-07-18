@@ -37,6 +37,24 @@ function Assert-Contains {
 . $messageScript
 . $snapshotScript
 
+$originalTimeZoneOverride = $env:CODEX_QUOTA_TIMEZONE
+try {
+  $env:CODEX_QUOTA_TIMEZONE = "UTC"
+  Assert-Equal (Resolve-CodexQuotaDisplayTimeZone).Id "UTC" "valid time-zone override"
+
+  $env:CODEX_QUOTA_TIMEZONE = "Not/A/Windows/Zone"
+  Assert-Equal (Resolve-CodexQuotaDisplayTimeZone).Id ([System.TimeZoneInfo]::Local.Id) "invalid time-zone override falls back to local"
+
+  Remove-Item Env:CODEX_QUOTA_TIMEZONE -ErrorAction SilentlyContinue
+  Assert-Equal (Resolve-CodexQuotaDisplayTimeZone).Id ([System.TimeZoneInfo]::Local.Id) "display time zone defaults to local"
+} finally {
+  if ($null -eq $originalTimeZoneOverride) {
+    Remove-Item Env:CODEX_QUOTA_TIMEZONE -ErrorAction SilentlyContinue
+  } else {
+    $env:CODEX_QUOTA_TIMEZONE = $originalTimeZoneOverride
+  }
+}
+
 $codexDesktop = [pscustomobject]@{
   ProcessName = "ChatGPT"
   MainWindowHandle = [IntPtr]42
