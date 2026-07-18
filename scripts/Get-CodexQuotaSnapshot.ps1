@@ -6,6 +6,10 @@
   [int]$TailLines = 1200
 )
 
+if ($null -eq (Get-Command -Name Get-CodexQuotaWindowLabel -ErrorAction SilentlyContinue)) {
+  . (Join-Path $PSScriptRoot "WidgetLocalization.ps1")
+}
+
 function Resolve-CodexQuotaDisplayTimeZone {
   param([string]$TimeZoneId = $env:CODEX_QUOTA_TIMEZONE)
 
@@ -233,21 +237,6 @@ function Get-CodexCliPath {
   }
 
   return $null
-}
-
-function Get-CodexQuotaWindowLabel {
-  param([int]$WindowMinutes)
-
-  if ($WindowMinutes -le 0) {
-    return "额度窗口"
-  }
-  if (($WindowMinutes % 1440) -eq 0) {
-    return "$([int]($WindowMinutes / 1440))天额度"
-  }
-  if (($WindowMinutes % 60) -eq 0) {
-    return "$([int]($WindowMinutes / 60))小时额度"
-  }
-  return "${WindowMinutes}分钟额度"
 }
 
 function ConvertFrom-CodexRateLimitWindow {

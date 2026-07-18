@@ -2,6 +2,7 @@
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $assetScript = Join-Path $repoRoot "scripts\WidgetAssets.ps1"
+$localizationScript = Join-Path $repoRoot "scripts\WidgetLocalization.ps1"
 $messageScript = Join-Path $repoRoot "scripts\WidgetMessages.ps1"
 $snapshotScript = Join-Path $repoRoot "scripts\Get-CodexQuotaSnapshot.ps1"
 
@@ -34,6 +35,7 @@ function Assert-Contains {
 }
 
 . $assetScript
+. $localizationScript
 . $messageScript
 . $snapshotScript
 
@@ -83,6 +85,16 @@ Assert-Equal (Test-CodexDesktopProcessRecord $legacyCodex) $true "legacy visible
 Assert-Equal (Get-CodexQuotaWindowLabel -WindowMinutes 300) "5小时额度" "five-hour quota label"
 Assert-Equal (Get-CodexQuotaWindowLabel -WindowMinutes 10080) "7天额度" "seven-day quota label"
 Assert-Equal (Get-CodexQuotaWindowLabel -WindowMinutes 90) "90分钟额度" "custom-minute quota label"
+Assert-Equal (Resolve-CodexQuotaLanguage -LanguageOverride "en") "en" "English override"
+Assert-Equal (Resolve-CodexQuotaLanguage -LanguageOverride "zh-CN") "zh-CN" "Chinese override"
+Assert-Equal (Resolve-CodexQuotaLanguage -LanguageOverride "bad" -UICulture ([Globalization.CultureInfo]::GetCultureInfo("zh-CN"))) "zh-CN" "invalid language override uses UI culture"
+Assert-Equal (Resolve-CodexQuotaLanguage -UICulture ([Globalization.CultureInfo]::GetCultureInfo("fr-FR"))) "en" "non-Chinese UI culture uses English"
+
+$englishKeys = @(Get-CodexQuotaLocalizationKeys -Language "en" | Sort-Object)
+$chineseKeys = @(Get-CodexQuotaLocalizationKeys -Language "zh-CN" | Sort-Object)
+Assert-Equal ($englishKeys -join "|") ($chineseKeys -join "|") "localization dictionaries have matching keys"
+Assert-Equal (Get-CodexQuotaWindowLabel -WindowMinutes 300 -Language "en") "5-hour quota" "English five-hour quota label"
+Assert-Equal (Get-CodexQuotaWindowLabel -WindowMinutes 10080 -Language "zh-CN") "7天额度" "Chinese seven-day quota label"
 
 $todayDate = [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]::Now, $script:CodexQuotaDisplayTimeZone).ToString("yyyy-MM-dd")
 $usagePayload = [pscustomobject]@{
@@ -183,6 +195,7 @@ Assert-Contains (Get-CodexQuotaAppServerMessage -Status "request-failed") "无�
 Assert-Contains (Get-CodexQuotaAccountMessage -Status "no-auth") "ChatGPT 中登录 Codex" "current account login guidance"
 Assert-Contains (Get-CodexQuotaAccountMessage -Status "request-failed") "Codex 账户数据" "current account failure guidance"
 Assert-Contains (Get-CodexQuotaAccountMessage -Status "no-stats") "账户使用统计" "current account stats guidance"
+Assert-Contains (Get-CodexQuotaAccountMessage -Status "no-auth" -Language "en") "Sign in" "English account login guidance"
 
 $requiredFiles = @(
   "README.md",
