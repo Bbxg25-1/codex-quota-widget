@@ -12,3 +12,4 @@ work/
 tmp/
 cache/
 .worktrees/
+.superpowers/
