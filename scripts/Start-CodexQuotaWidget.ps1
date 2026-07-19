@@ -37,7 +37,7 @@ $script:ShowEvent = New-Object System.Threading.EventWaitHandle($false, [System.
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-Add-Type -TypeDefinition @'
+Add-Type -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing") -TypeDefinition @'
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -45,12 +45,16 @@ using System.Windows.Forms;
 
 namespace CodexQuotaWidget {
   public class RoundedPanel : Panel {
-    public int Radius { get; set; } = 16;
-    public Color FillColor { get; set; } = Color.White;
-    public Color StrokeColor { get; set; } = Color.FromArgb(230, 224, 216);
-    public int StrokeWidth { get; set; } = 1;
+    public int Radius { get; set; }
+    public Color FillColor { get; set; }
+    public Color StrokeColor { get; set; }
+    public int StrokeWidth { get; set; }
 
     public RoundedPanel() {
+      this.Radius = 16;
+      this.FillColor = Color.White;
+      this.StrokeColor = Color.FromArgb(230, 224, 216);
+      this.StrokeWidth = 1;
       this.SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
       this.DoubleBuffered = true;
       this.BackColor = Color.Transparent;
@@ -91,12 +95,16 @@ namespace CodexQuotaWidget {
       }
     }
 
-    public Color TrackColor { get; set; } = Color.FromArgb(235, 230, 224);
-    public Color FillColor { get; set; } = Color.FromArgb(47, 93, 80);
-    public Color GlowColor { get; set; } = Color.FromArgb(247, 168, 200);
-    public int Radius { get; set; } = 7;
+    public Color TrackColor { get; set; }
+    public Color FillColor { get; set; }
+    public Color GlowColor { get; set; }
+    public int Radius { get; set; }
 
     public PercentBar() {
+      this.TrackColor = Color.FromArgb(235, 230, 224);
+      this.FillColor = Color.FromArgb(47, 93, 80);
+      this.GlowColor = Color.FromArgb(247, 168, 200);
+      this.Radius = 7;
       this.SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
       this.DoubleBuffered = true;
       this.Height = 14;
@@ -174,10 +182,6 @@ $headshotIconPath = Get-CodexQuotaAssetPath `
   -PrivateFileNames @("icon.ico") `
   -BundledFileNames @("codex-quota-widget.ico")
 $layoutOffsetX = 132
-$script:PrimaryRemaining = 0.0
-$script:SecondaryRemaining = 0.0
-$script:PrimaryBarColor = $colors.CodexGreen
-$script:SecondaryBarColor = $colors.CodexGreen
 $script:backdropBox = $null
 $script:ManualHidden = $false
 $script:WidgetIconIsCustom = $false
@@ -376,6 +380,13 @@ function Draw-QuotaBar {
 }
 
 function New-BackdropImage {
+  param(
+    [object]$PrimaryRemaining = $null,
+    [object]$SecondaryRemaining = $null,
+    [System.Drawing.Color]$PrimaryFill = $colors.CodexGreen,
+    [System.Drawing.Color]$SecondaryFill = $colors.CodexGreen
+  )
+
   $bitmap = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
   $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
   $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
@@ -402,8 +413,12 @@ function New-BackdropImage {
   Draw-RoundRect $graphics ($layoutOffsetX + 22) 200 356 48 12 $colors.CardSoft $colors.Border
   Draw-RoundRect $graphics ($layoutOffsetX + 22) 254 356 48 12 $colors.CardSoft $colors.Border
 
-  Draw-QuotaBar $graphics ($layoutOffsetX + 34) 232 322 10 $script:PrimaryRemaining $script:PrimaryBarColor
-  Draw-QuotaBar $graphics ($layoutOffsetX + 34) 286 322 10 $script:SecondaryRemaining $script:SecondaryBarColor
+  if ($null -ne $PrimaryRemaining) {
+    Draw-QuotaBar $graphics ($layoutOffsetX + 34) 232 322 10 ([double]$PrimaryRemaining) $PrimaryFill
+  }
+  if ($null -ne $SecondaryRemaining) {
+    Draw-QuotaBar $graphics ($layoutOffsetX + 34) 286 322 10 ([double]$SecondaryRemaining) $SecondaryFill
+  }
 
   $spark.Dispose()
   $rose.Dispose()
@@ -414,12 +429,23 @@ function New-BackdropImage {
 }
 
 function Refresh-Backdrop {
+  param(
+    [object]$PrimaryRemaining = $null,
+    [object]$SecondaryRemaining = $null,
+    [System.Drawing.Color]$PrimaryFill = $colors.CodexGreen,
+    [System.Drawing.Color]$SecondaryFill = $colors.CodexGreen
+  )
+
   if ($null -eq $script:backdropBox) {
     return
   }
 
   $oldImage = $script:backdropBox.Image
-  $script:backdropBox.Image = New-BackdropImage
+  $script:backdropBox.Image = New-BackdropImage `
+    -PrimaryRemaining $PrimaryRemaining `
+    -SecondaryRemaining $SecondaryRemaining `
+    -PrimaryFill $PrimaryFill `
+    -SecondaryFill $SecondaryFill
   if ($null -ne $oldImage) {
     $oldImage.Dispose()
   }
@@ -696,7 +722,6 @@ $form.Controls.AddRange(@(
   $threadLabel,
   $sourceLabel
 ))
-
 foreach ($control in @($kicker, $refreshButton, $title, $status, $totalCaption, $totalValue, $totalMeta, $todayValue, $primaryName, $primaryPercent, $primaryReset, $secondaryName, $secondaryPercent, $secondaryReset, $threadLabel, $sourceLabel, $upperArm, $lowerArm)) {
   if ($null -eq $control) {
     continue
@@ -841,6 +866,8 @@ function Update-Widget {
     $todayValue.Text = "-"
     $primaryBar.Percent = 0
     $secondaryBar.Percent = 0
+    $primaryBar.Hide()
+    $secondaryBar.Hide()
     $primaryPercent.Text = (Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f "--"
     $secondaryPercent.Text = (Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f "--"
     $primaryName.Text = Get-CodexQuotaText -Key "quota.default" -Language $script:CodexQuotaLanguage
@@ -850,8 +877,6 @@ function Update-Widget {
     $secondaryReset.Left = $secondaryResetDefaultLeft
     $threadLabel.Text = "{0} -" -f (Get-CodexQuotaText -Key "status.lastRequest" -Language $script:CodexQuotaLanguage)
     $sourceLabel.Text = ""
-    $script:PrimaryRemaining = 0.0
-    $script:SecondaryRemaining = 0.0
     Refresh-Backdrop
     return
   }
@@ -877,10 +902,6 @@ function Update-Widget {
       $status.Text = Get-CodexQuotaAccountMessage -Status $profileUsage.status -Language $script:CodexQuotaLanguage
     }
   }
-  $script:PrimaryRemaining = 0.0
-  $script:SecondaryRemaining = 0.0
-  $script:PrimaryBarColor = $colors.CodexGreen
-  $script:SecondaryBarColor = $colors.CodexGreen
   $primaryName.Text = Get-CodexQuotaText -Key "quota.default" -Language $script:CodexQuotaLanguage
   $secondaryName.Text = Get-CodexQuotaText -Key "quota.default" -Language $script:CodexQuotaLanguage
   $primaryPercent.Text = (Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f "--"
@@ -890,13 +911,18 @@ function Update-Widget {
   $secondaryReset.Left = $secondaryResetDefaultLeft
   $primaryBar.Percent = 0
   $secondaryBar.Percent = 0
+  $primaryBackdropRemaining = $null
+  $secondaryBackdropRemaining = $null
+  $primaryBackdropFill = $colors.CodexGreen
+  $secondaryBackdropFill = $colors.CodexGreen
+  $secondaryBar.Hide()
 
   if ($null -ne $primary) {
     $primaryName.Text = Get-CodexQuotaWindowLabel -WindowMinutes $primary.windowMinutes -Language $script:CodexQuotaLanguage
     Set-BarPalette $primaryBar $primary.remainingPercent
     $primaryBar.Percent = Percent-Or-Zero $primary.remainingPercent
-    $script:PrimaryRemaining = Percent-Or-Zero $primary.remainingPercent
-    $script:PrimaryBarColor = $primaryBar.FillColor
+    $primaryBackdropRemaining = Percent-Or-Zero $primary.remainingPercent
+    $primaryBackdropFill = $primaryBar.FillColor
     $primaryPercent.Text = (Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f $primary.remainingPercent
     $primaryReset.Text = Get-CodexQuotaResetText -QuotaWindow $primary -Language $script:CodexQuotaLanguage
   }
@@ -905,11 +931,12 @@ function Update-Widget {
     $secondaryName.Text = Get-CodexQuotaWindowLabel -WindowMinutes $secondary.windowMinutes -Language $script:CodexQuotaLanguage
     Set-BarPalette $secondaryBar $secondary.remainingPercent
     $secondaryBar.Percent = Percent-Or-Zero $secondary.remainingPercent
-    $script:SecondaryRemaining = Percent-Or-Zero $secondary.remainingPercent
-    $script:SecondaryBarColor = $secondaryBar.FillColor
+    $secondaryBackdropRemaining = Percent-Or-Zero $secondary.remainingPercent
+    $secondaryBackdropFill = $secondaryBar.FillColor
     $secondaryPercent.Text = (Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f $secondary.remainingPercent
     $secondaryReset.Text = Get-CodexQuotaResetText -QuotaWindow $secondary -Language $script:CodexQuotaLanguage
   } elseif ($null -ne $snapshot.resetCredits -and $snapshot.resetCredits.availableCount -gt 0) {
+    $secondaryBar.Hide()
     $secondaryName.Text = Get-CodexQuotaText -Key "quota.fullReset" -Language $script:CodexQuotaLanguage
     $secondaryPercent.Text = (Get-CodexQuotaText -Key "quota.availableCount" -Language $script:CodexQuotaLanguage) -f $snapshot.resetCredits.availableCount
     $secondaryReset.Left = $secondaryResetDefaultLeft + 20
@@ -932,7 +959,11 @@ function Update-Widget {
     $threadLabel.Text = Get-CodexQuotaText -Key "status.waiting" -Language $script:CodexQuotaLanguage
     $sourceLabel.Text = ""
   }
-  Refresh-Backdrop
+  Refresh-Backdrop `
+    -PrimaryRemaining $primaryBackdropRemaining `
+    -SecondaryRemaining $secondaryBackdropRemaining `
+    -PrimaryFill $primaryBackdropFill `
+    -SecondaryFill $secondaryBackdropFill
 }
 
 $timer.Add_Tick({ Update-Widget })
