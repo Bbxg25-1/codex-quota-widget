@@ -898,7 +898,7 @@ function Update-Widget {
     $script:PrimaryRemaining = Percent-Or-Zero $primary.remainingPercent
     $script:PrimaryBarColor = $primaryBar.FillColor
     $primaryPercent.Text = (Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f $primary.remainingPercent
-    $primaryReset.Text = (Get-CodexQuotaText -Key "quota.reset" -Language $script:CodexQuotaLanguage) -f $primary.resetsAtLocal
+    $primaryReset.Text = Get-CodexQuotaResetText -QuotaWindow $primary -Language $script:CodexQuotaLanguage
   }
 
   if ($null -ne $secondary) {
@@ -908,7 +908,7 @@ function Update-Widget {
     $script:SecondaryRemaining = Percent-Or-Zero $secondary.remainingPercent
     $script:SecondaryBarColor = $secondaryBar.FillColor
     $secondaryPercent.Text = (Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f $secondary.remainingPercent
-    $secondaryReset.Text = (Get-CodexQuotaText -Key "quota.reset" -Language $script:CodexQuotaLanguage) -f $secondary.resetsAtLocal
+    $secondaryReset.Text = Get-CodexQuotaResetText -QuotaWindow $secondary -Language $script:CodexQuotaLanguage
   } elseif ($null -ne $snapshot.resetCredits -and $snapshot.resetCredits.availableCount -gt 0) {
     $secondaryName.Text = Get-CodexQuotaText -Key "quota.fullReset" -Language $script:CodexQuotaLanguage
     $secondaryPercent.Text = (Get-CodexQuotaText -Key "quota.availableCount" -Language $script:CodexQuotaLanguage) -f $snapshot.resetCredits.availableCount

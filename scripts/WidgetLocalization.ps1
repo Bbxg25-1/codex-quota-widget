@@ -14,6 +14,7 @@
     "quota.other" = "{0} quota"
     "quota.remaining" = "{0}% left"
     "quota.reset" = "Resets {0}"
+    "quota.waitingRecord" = "Waiting for new data"
     "quota.none" = "No quota windows available"
     "quota.fullReset" = "Full reset"
     "quota.availableCount" = "{0} available"
@@ -47,6 +48,7 @@
     "quota.other" = "{0}额度"
     "quota.remaining" = "剩余 {0}%"
     "quota.reset" = "重置于 {0}"
+    "quota.waitingRecord" = "等待新记录"
     "quota.none" = "暂无可用额度窗口"
     "quota.fullReset" = "完整重置"
     "quota.availableCount" = "可用 {0} 次"
@@ -69,7 +71,7 @@
 
 function Resolve-CodexQuotaLanguage {
   param(
-    [string]$LanguageOverride,
+    [string]$LanguageOverride = $env:CODEX_QUOTA_LANGUAGE,
     [Globalization.CultureInfo]$UICulture = [Globalization.CultureInfo]::CurrentUICulture
   )
 
@@ -85,6 +87,19 @@ function Resolve-CodexQuotaLanguage {
   }
 
   return "en"
+}
+
+function Get-CodexQuotaResetText {
+  param(
+    [object]$QuotaWindow,
+    [string]$Language = "zh-CN"
+  )
+
+  if ($null -ne $QuotaWindow -and $QuotaWindow.isStale) {
+    return Get-CodexQuotaText -Key "quota.waitingRecord" -Language $Language
+  }
+
+  return (Get-CodexQuotaText -Key "quota.reset" -Language $Language) -f $QuotaWindow.resetsAtLocal
 }
 
 function Get-CodexQuotaText {

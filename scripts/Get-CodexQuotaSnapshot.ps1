@@ -97,7 +97,7 @@ function ConvertTo-CodexQuotaDisplayText {
 
   $displayTime = ConvertTo-CodexQuotaDisplayTime $Value
   if ($null -ne $displayTime) {
-    return $displayTime.ToString("yyyy年MM月dd日 HH:mm:ss")
+    return $displayTime.ToString("yyyy-MM-dd HH:mm:ss")
   }
 
   if ($null -ne $Value) {
@@ -204,7 +204,7 @@ function ConvertFrom-CodexAccountUsageResult {
     totalThreads = $null
     statsAsOf = $generatedAt.ToString("o")
     generatedAt = $generatedAt.ToString("o")
-    generatedAtLocal = [System.TimeZoneInfo]::ConvertTime($generatedAt, $script:CodexQuotaDisplayTimeZone).ToString("yyyy年MM月dd日 HH:mm:ss")
+    generatedAtLocal = [System.TimeZoneInfo]::ConvertTime($generatedAt, $script:CodexQuotaDisplayTimeZone).ToString("yyyy-MM-dd HH:mm:ss")
     dailyUsageBuckets = $dailyBuckets
   }
 }
@@ -517,9 +517,8 @@ function New-RateLimitSnapshot {
     $nowLocal = [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]::Now, $script:CodexQuotaDisplayTimeZone).DateTime
     if ($resetLocal -lt $nowLocal) {
       $isStale = $true
-      $resetText = "等待新记录"
     } else {
-      $resetText = $resetLocal.ToString("yyyy年MM月dd日 HH:mm")
+      $resetText = $resetLocal.ToString("yyyy-MM-dd HH:mm")
     }
   }
 

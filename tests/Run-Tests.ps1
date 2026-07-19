@@ -88,15 +88,42 @@ Assert-Equal (Get-CodexQuotaWindowLabel -WindowMinutes 90) "90分钟额度" "cus
 Assert-Equal (Resolve-CodexQuotaLanguage -LanguageOverride "en") "en" "English override"
 Assert-Equal (Resolve-CodexQuotaLanguage -LanguageOverride "zh-CN") "zh-CN" "Chinese override"
 Assert-Equal (Resolve-CodexQuotaLanguage -LanguageOverride "bad" -UICulture ([Globalization.CultureInfo]::GetCultureInfo("zh-CN"))) "zh-CN" "invalid language override uses UI culture"
-Assert-Equal (Resolve-CodexQuotaLanguage -UICulture ([Globalization.CultureInfo]::GetCultureInfo("fr-FR"))) "en" "non-Chinese UI culture uses English"
+Assert-Equal (Resolve-CodexQuotaLanguage -LanguageOverride "" -UICulture ([Globalization.CultureInfo]::GetCultureInfo("fr-FR"))) "en" "non-Chinese UI culture uses English"
+
+$originalLanguageOverride = $env:CODEX_QUOTA_LANGUAGE
+try {
+  $env:CODEX_QUOTA_LANGUAGE = "en"
+  Assert-Equal (Resolve-CodexQuotaLanguage -UICulture ([Globalization.CultureInfo]::GetCultureInfo("zh-CN"))) "en" "environment English overrides Chinese UI culture"
+
+  $env:CODEX_QUOTA_LANGUAGE = "zh-CN"
+  Assert-Equal (Resolve-CodexQuotaLanguage -UICulture ([Globalization.CultureInfo]::GetCultureInfo("fr-FR"))) "zh-CN" "environment Chinese overrides French UI culture"
+
+  $env:CODEX_QUOTA_LANGUAGE = "bad"
+  Assert-Equal (Resolve-CodexQuotaLanguage -UICulture ([Globalization.CultureInfo]::GetCultureInfo("fr-FR"))) "en" "invalid environment language uses French UI culture fallback"
+} finally {
+  if ($null -eq $originalLanguageOverride) {
+    Remove-Item Env:CODEX_QUOTA_LANGUAGE -ErrorAction SilentlyContinue
+  } else {
+    $env:CODEX_QUOTA_LANGUAGE = $originalLanguageOverride
+  }
+}
 
 $englishKeys = @(Get-CodexQuotaLocalizationKeys -Language "en" | Sort-Object)
 $chineseKeys = @(Get-CodexQuotaLocalizationKeys -Language "zh-CN" | Sort-Object)
 Assert-Equal ($englishKeys -join "|") ($chineseKeys -join "|") "localization dictionaries have matching keys"
+Assert-Equal ($englishKeys -contains "quota.waitingRecord") $true "English localization includes stale reset key"
+Assert-Equal (Get-CodexQuotaText -Key "quota.waitingRecord" -Language "en") "Waiting for new data" "English stale reset text"
+Assert-Equal (Get-CodexQuotaText -Key "quota.waitingRecord" -Language "zh-CN") "等待新记录" "Chinese stale reset text"
 Assert-Equal (Get-CodexQuotaWindowLabel -WindowMinutes 300 -Language "en") "5-hour quota" "English five-hour quota label"
 Assert-Equal (Get-CodexQuotaWindowLabel -WindowMinutes 10080 -Language "zh-CN") "7天额度" "Chinese seven-day quota label"
 Assert-Equal ((Get-CodexQuotaText -Key "quota.remaining" -Language "en") -f 52) "52% left" "English remaining quota"
 Assert-Equal ((Get-CodexQuotaText -Key "status.streak" -Language "zh-CN") -f 17) "连续使用 17 天" "Chinese streak"
+
+$staleQuotaWindow = [pscustomobject]@{ isStale = $true; resetsAtLocal = $null }
+Assert-Equal (Get-CodexQuotaResetText -QuotaWindow $staleQuotaWindow -Language "en") "Waiting for new data" "widget presents stale reset in English"
+Assert-Equal (Get-CodexQuotaResetText -QuotaWindow $staleQuotaWindow -Language "zh-CN") "等待新记录" "widget presents stale reset in Chinese"
+$activeQuotaWindow = [pscustomobject]@{ isStale = $false; resetsAtLocal = "2026-07-19 12:34" }
+Assert-Equal (Get-CodexQuotaResetText -QuotaWindow $activeQuotaWindow -Language "en") "Resets 2026-07-19 12:34" "widget presents active reset with localized caption"
 
 $todayDate = [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]::Now, $script:CodexQuotaDisplayTimeZone).ToString("yyyy-MM-dd")
 $usagePayload = [pscustomobject]@{
@@ -118,6 +145,22 @@ Assert-Equal $accountUsage.source "codex-app-server" "account usage source"
 Assert-Equal $accountUsage.lifetimeTokens 333993320 "account lifetime tokens"
 Assert-Equal $accountUsage.todayTokens 7654321 "account today tokens"
 Assert-Equal $accountUsage.currentStreakDays 4 "account streak days"
+Assert-Equal ($accountUsage.generatedAtLocal -match '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$') $true "account generated time uses language-neutral format"
+
+$displayTextInput = [DateTimeOffset]::Parse("2026-07-19T01:02:03Z")
+$expectedDisplayText = [System.TimeZoneInfo]::ConvertTime($displayTextInput, $script:CodexQuotaDisplayTimeZone).ToString("yyyy-MM-dd HH:mm:ss")
+Assert-Equal (ConvertTo-CodexQuotaDisplayText $displayTextInput) $expectedDisplayText "snapshot display time uses language-neutral format"
+
+$futureResetUnix = [DateTimeOffset]::Now.AddHours(1).ToUnixTimeSeconds()
+$futureReset = New-RateLimitSnapshot ([pscustomobject]@{ used_percent = 25; window_minutes = 300; resets_at = $futureResetUnix })
+$expectedFutureReset = (ConvertFrom-UnixSeconds $futureResetUnix).ToString("yyyy-MM-dd HH:mm")
+Assert-Equal $futureReset.isStale $false "future reset is active"
+Assert-Equal $futureReset.resetsAtLocal $expectedFutureReset "active reset uses language-neutral format"
+
+$staleResetUnix = [DateTimeOffset]::Now.AddHours(-1).ToUnixTimeSeconds()
+$staleReset = New-RateLimitSnapshot ([pscustomobject]@{ used_percent = 25; window_minutes = 300; resets_at = $staleResetUnix })
+Assert-Equal $staleReset.isStale $true "past reset is stale"
+Assert-Equal $staleReset.resetsAtLocal $null "stale reset omits presentation text from data layer"
 
 $rateLimitPayload = [pscustomobject]@{
   rateLimits = [pscustomobject]@{
@@ -317,6 +360,8 @@ Assert-Contains $widgetSource 'WidgetLocalization.ps1' "widget sources localizat
 Assert-Contains $widgetSource '$script:CodexQuotaLanguage = Resolve-CodexQuotaLanguage' "widget resolves language once"
 Assert-Contains $widgetSource 'Get-CodexQuotaText -Key "action.refresh"' "widget localizes refresh action"
 Assert-Contains $widgetSource 'Get-CodexQuotaWindowLabel -WindowMinutes $primary.windowMinutes -Language $script:CodexQuotaLanguage' "widget localizes primary quota label"
+Assert-Contains $widgetSource 'Get-CodexQuotaResetText -QuotaWindow $primary -Language $script:CodexQuotaLanguage' "widget localizes stale primary reset"
+Assert-Contains $widgetSource 'Get-CodexQuotaResetText -QuotaWindow $secondary -Language $script:CodexQuotaLanguage' "widget localizes stale secondary reset"
 Assert-Equal $widgetSource.Contains('New-Label "CODEX 额度"') $false "widget removes embedded Chinese kicker"
 Assert-Equal $widgetSource.Contains('$refreshButton.Text = "刷新"') $false "widget removes embedded Chinese refresh action"
 Assert-Contains $widgetSource '$refreshButtonWidth = if ($script:CodexQuotaLanguage -eq "en") { 64 } else { 38 }' "English refreshing action has room"
