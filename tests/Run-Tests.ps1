@@ -331,6 +331,7 @@ Assert-Contains $installerSource '$PSBoundParameters.ContainsKey("ShortcutName")
 $snapshotSource = Get-Content -Raw -Encoding UTF8 $snapshotScript
 Assert-Equal $snapshotSource.Contains("backend-api/wham/profiles/me") $false "private profile endpoint is removed"
 Assert-Equal $snapshotSource.Contains('method = "account/usage/read"') $true "official account usage method is used"
+Assert-Contains $snapshotSource 'clientInfo = @{ name = "codex-quota-widget"; version = "0.4.0" }' "app-server initialize uses v0.4.0 client version"
 Assert-Equal $snapshotSource.Contains('method = "initialized"') $true "app-server initialized notification is sent"
 Assert-Equal $snapshotSource.Contains('"--listen"') $false "experimental websocket transport is removed"
 

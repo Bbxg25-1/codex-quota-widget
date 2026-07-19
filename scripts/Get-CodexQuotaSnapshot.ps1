@@ -410,7 +410,7 @@ function Get-CodexAppServerSnapshot {
       id = 1
       method = "initialize"
       params = @{
-        clientInfo = @{ name = "codex-quota-widget"; version = "0.3.0" }
+        clientInfo = @{ name = "codex-quota-widget"; version = "0.4.0" }
         capabilities = $null
       }
     }
