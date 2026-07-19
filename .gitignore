@@ -11,5 +11,6 @@ Desktop.ini
 work/
 tmp/
 cache/
+dist/
 .worktrees/
 .superpowers/

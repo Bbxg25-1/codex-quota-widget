@@ -232,8 +232,29 @@ Assert-Equal $manifest.interface.logo "./assets/codex-quota-widget.png" "manifes
 Assert-Contains $manifest.version "0.3.0+codex." "manifest v0.3.0 cachebuster"
 Assert-Equal $manifest.interface.longDescription.Contains("5 小时和 7 天") $false "manifest removes fixed quota-window promise"
 
+$testWorkflowPath = Join-Path $repoRoot ".github\workflows\test.yml"
+$releaseWorkflowPath = Join-Path $repoRoot ".github\workflows\release.yml"
+Assert-Equal (Test-Path -LiteralPath $testWorkflowPath -PathType Leaf) $true "test workflow exists"
+Assert-Equal (Test-Path -LiteralPath $releaseWorkflowPath -PathType Leaf) $true "release workflow exists"
+
+$testWorkflow = Get-Content -Raw -Encoding UTF8 $testWorkflowPath
+Assert-Contains $testWorkflow "windows-latest" "test workflow uses Windows"
+Assert-Contains $testWorkflow "powershell.exe" "test workflow uses Windows PowerShell"
+Assert-Contains $testWorkflow "Run-Tests.ps1" "test workflow runs repository tests"
+
+$releaseWorkflow = Get-Content -Raw -Encoding UTF8 $releaseWorkflowPath
+Assert-Contains $releaseWorkflow "windows-latest" "release workflow uses Windows"
+Assert-Contains $releaseWorkflow "powershell.exe" "release workflow uses Windows PowerShell"
+Assert-Contains $releaseWorkflow "Run-Tests.ps1" "release workflow runs repository tests"
+Assert-Contains $releaseWorkflow "Build-Release.ps1" "release workflow builds the package"
+Assert-Contains $releaseWorkflow '${{ runner.temp }}\release' "release workflow uses the runner temp directory"
+Assert-Contains $releaseWorkflow "softprops/action-gh-release" "release workflow publishes the package"
+
+$gitignore = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot ".gitignore")
+Assert-Contains $gitignore "dist/" "generated release archives are ignored"
+
 $buildSource = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "scripts\Build-Release.ps1")
-Assert-Contains $buildSource '[string]$Version = "0.3.0"' "release builder defaults to v0.3.0"
+Assert-Contains $buildSource '[string]$Version = "0.4.0"' "release builder defaults to v0.4.0"
 
 $widgetSource = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "scripts\Start-CodexQuotaWidget.ps1")
 $installerSource = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "scripts\Install-DesktopShortcut.ps1")
