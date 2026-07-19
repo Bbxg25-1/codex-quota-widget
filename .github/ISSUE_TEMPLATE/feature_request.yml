@@ -1,0 +1,33 @@
+name: Feature request
+description: Suggest a focused improvement to Codex Quota Widget.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      description: Explain the user problem or workflow.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the smallest useful behavior change.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: boundaries
+    attributes:
+      label: Project boundaries
+      options:
+        - label: This request does not require reading or transmitting access tokens.
+          required: true
+        - label: This request does not require a remote provider, private web API, startup registration, installer, package manager, or third-party artwork.
+          required: true

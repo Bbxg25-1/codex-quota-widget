@@ -201,8 +201,13 @@ Assert-Contains (Get-CodexQuotaAccountMessage -Status "no-auth" -Language "en") 
 
 $requiredFiles = @(
   "README.md",
+  "README.zh-CN.md",
+  "CONTRIBUTING.md",
   "LICENSE",
   "RELEASE_NOTES.md",
+  ".github\ISSUE_TEMPLATE\bug_report.yml",
+  ".github\ISSUE_TEMPLATE\feature_request.yml",
+  ".github\PULL_REQUEST_TEMPLATE.md",
   "assets\codex-quota-widget.png",
   "assets\codex-quota-widget.ico",
   "assets\preview-running.png",
@@ -218,18 +223,57 @@ $blockedAssets = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot "assets") -Fi
 Assert-Equal $blockedAssets.Count 0 "public assets exclude third-party character files"
 
 $readme = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "README.md")
-Assert-Contains $readme "安全与隐私说明" "README security section"
-Assert-Contains $readme "三步快速开始" "README quick start"
-Assert-Contains $readme "为什么使用 ExecutionPolicy Bypass" "README execution policy explanation"
-Assert-Contains $readme "常见问题" "README FAQ"
+Assert-Equal $readme.StartsWith("# Codex Quota Widget") $true "README starts with English title"
+Assert-Contains $readme "README.zh-CN.md" "README links Chinese translation"
+Assert-Contains $readme "Security and privacy" "README security section"
+Assert-Contains $readme "Quick start" "README quick start"
+Assert-Contains $readme 'Why `ExecutionPolicy Bypass`' "README execution policy explanation"
+Assert-Contains $readme "FAQ" "README FAQ"
 Assert-Contains $readme "MIT License" "README license"
 Assert-Equal $readme.Contains("backend-api/wham/profiles/me") $false "README removes private profile endpoint"
 Assert-Contains $readme "account/usage/read" "README documents official account usage method"
-Assert-Contains $readme "动态额度窗口" "README documents dynamic quota windows"
+Assert-Contains $readme "dynamic quota windows" "README documents dynamic quota windows"
+Assert-Contains $readme "CODEX_QUOTA_LANGUAGE" "README documents language override"
+Assert-Contains $readme "CODEX_QUOTA_TIMEZONE" "README documents time-zone override"
+Assert-Contains $readme "5-second" "README documents cached process checks"
+Assert-Contains $readme "10-minute" "README documents forced account refresh"
+Assert-Equal $readme.Contains("must extract to") $false "README has no mandatory extraction path"
+
+$chineseReadme = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "README.zh-CN.md")
+Assert-Contains $chineseReadme "README.md" "Chinese README links English translation"
+Assert-Contains $chineseReadme "安全与隐私说明" "Chinese README security section"
+Assert-Contains $chineseReadme "三步快速开始" "Chinese README quick start"
+Assert-Contains $chineseReadme '为什么使用 `ExecutionPolicy Bypass`' "Chinese README execution policy explanation"
+Assert-Contains $chineseReadme "常见问题" "Chinese README FAQ"
+Assert-Contains $chineseReadme "MIT License" "Chinese README license"
+Assert-Contains $chineseReadme "account/usage/read" "Chinese README documents official account usage method"
+Assert-Contains $chineseReadme "CODEX_QUOTA_LANGUAGE" "Chinese README documents language override"
+Assert-Contains $chineseReadme "CODEX_QUOTA_TIMEZONE" "Chinese README documents time-zone override"
+Assert-Contains $chineseReadme "5 秒" "Chinese README documents cached process checks"
+Assert-Contains $chineseReadme "10 分钟" "Chinese README documents forced account refresh"
+Assert-Equal $chineseReadme.Contains("必须解压到") $false "Chinese README has no mandatory extraction path"
+
+$contributing = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "CONTRIBUTING.md")
+Assert-Contains $contributing "PowerShell 5.1" "contribution guide documents PowerShell version"
+Assert-Contains $contributing "Run-Tests.ps1" "contribution guide documents tests"
+Assert-Contains $contributing "UTF-8 BOM" "contribution guide documents BOM requirement"
+Assert-Contains $contributing "localization" "contribution guide documents localization parity"
+Assert-Contains $contributing "App Server" "contribution guide documents App Server invariant"
+Assert-Contains $contributing "access token" "contribution guide documents token privacy invariant"
+Assert-Contains $contributing "Build-Release.ps1" "contribution guide documents release construction"
+Assert-Contains $contributing "third-party" "contribution guide documents asset restriction"
+
+$bugTemplate = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot ".github\ISSUE_TEMPLATE\bug_report.yml")
+Assert-Contains $bugTemplate "Do not paste credentials or tokens" "bug template protects credentials"
+$prTemplate = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot ".github\PULL_REQUEST_TEMPLATE.md")
+Assert-Contains $prTemplate "Tests" "PR template has test checklist"
+Assert-Contains $prTemplate "Privacy" "PR template has privacy checklist"
+Assert-Contains $prTemplate "Localization" "PR template has localization checklist"
+Assert-Contains $prTemplate "Screenshot" "PR template has UI screenshot checklist"
 
 $manifest = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot ".codex-plugin\plugin.json") | ConvertFrom-Json
 Assert-Equal $manifest.interface.logo "./assets/codex-quota-widget.png" "manifest uses public logo"
-Assert-Contains $manifest.version "0.3.0+codex." "manifest v0.3.0 cachebuster"
+Assert-Contains $manifest.version "0.4.0+codex." "manifest v0.4.0 cachebuster"
 Assert-Equal $manifest.interface.longDescription.Contains("5 小时和 7 天") $false "manifest removes fixed quota-window promise"
 
 $testWorkflowPath = Join-Path $repoRoot ".github\workflows\test.yml"
@@ -255,6 +299,8 @@ Assert-Contains $gitignore "dist/" "generated release archives are ignored"
 
 $buildSource = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "scripts\Build-Release.ps1")
 Assert-Contains $buildSource '[string]$Version = "0.4.0"' "release builder defaults to v0.4.0"
+Assert-Contains $buildSource '"README.zh-CN.md"' "release builder includes Chinese README"
+Assert-Contains $buildSource '"CONTRIBUTING.md"' "release builder includes contribution guide"
 
 $widgetSource = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "scripts\Start-CodexQuotaWidget.ps1")
 $installerSource = Get-Content -Raw -Encoding UTF8 (Join-Path $repoRoot "scripts\Install-DesktopShortcut.ps1")

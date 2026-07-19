@@ -1,3 +1,27 @@
+# v0.4.0 更新说明
+
+> English release notes follow the Chinese section.
+
+## 主要改进
+
+- 重置时间、当天 Token、时间戳和日期比较默认使用 Windows 本地时区；可用 `CODEX_QUOTA_TIMEZONE` 覆盖。
+- 小窗口支持英文和简体中文；可用 `CODEX_QUOTA_LANGUAGE=en` 或 `CODEX_QUOTA_LANGUAGE=zh-CN` 覆盖自动选择。
+- 新增 Windows PowerShell 测试工作流和基于标签的 GitHub Release 便携式 ZIP 构建流程。
+- 英文和简体中文 README 现在说明可解压到任意可写目录运行，不依赖固定安装路径。
+- 隐私行为没有变化：继续使用官方本机 Codex App Server `stdio`，不读取或传输 access token，session 降级数据仅保留在本机，也不注册开机启动。
+
+# v0.4.0 Release Notes
+
+## Highlights
+
+- Reset times, daily tokens, timestamps, and date comparisons now default to the Windows local time zone, with `CODEX_QUOTA_TIMEZONE` as an optional override.
+- The widget supports English and Simplified Chinese, with `CODEX_QUOTA_LANGUAGE=en` and `CODEX_QUOTA_LANGUAGE=zh-CN` overrides for automatic language selection.
+- Windows PowerShell tests and tag-driven GitHub Release packaging now produce a portable ZIP.
+- Complete English and Simplified Chinese documentation explains portable use from any writable extracted folder rather than a fixed installation path.
+- Privacy behavior is unchanged: the widget uses the official local Codex App Server `stdio`, never reads or transmits access tokens, keeps session fallback data local-only, and creates no startup registration.
+
+---
+
 # v0.3.0 更新说明
 
 > English release notes follow the Chinese section.

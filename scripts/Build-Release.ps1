@@ -15,6 +15,8 @@ $items = @(
   "scripts",
   "skills",
   "README.md",
+  "README.zh-CN.md",
+  "CONTRIBUTING.md",
   "LICENSE",
   "RELEASE_NOTES.md"
 )
