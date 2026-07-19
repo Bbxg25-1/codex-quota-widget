@@ -162,6 +162,26 @@ $staleReset = New-RateLimitSnapshot ([pscustomobject]@{ used_percent = 25; windo
 Assert-Equal $staleReset.isStale $true "past reset is stale"
 Assert-Equal $staleReset.resetsAtLocal $null "stale reset omits presentation text from data layer"
 
+$originalDisplayTimeZone = $script:CodexQuotaDisplayTimeZone
+try {
+  $script:CodexQuotaDisplayTimeZone = [System.TimeZoneInfo]::FindSystemTimeZoneById("Pacific Standard Time")
+  $fallBackNow = [DateTimeOffset]::Parse("2026-11-01T08:45:00Z")
+  $fallBackFutureResetUnix = [DateTimeOffset]::Parse("2026-11-01T09:15:00Z").ToUnixTimeSeconds()
+  $fallBackPastResetUnix = [DateTimeOffset]::Parse("2026-11-01T08:15:00Z").ToUnixTimeSeconds()
+
+  Assert-Equal ($null -ne (Get-Command -Name Test-CodexQuotaResetIsStale -ErrorAction SilentlyContinue)) $true "UTC reset stale helper exists"
+  Assert-Equal (Test-CodexQuotaResetIsStale -ResetUnixSeconds $fallBackFutureResetUnix -Now $fallBackNow) $false "future reset remains active across Pacific fall-back"
+  Assert-Equal (Test-CodexQuotaResetIsStale -ResetUnixSeconds $fallBackPastResetUnix -Now $fallBackNow) $true "past reset is stale across Pacific fall-back"
+
+  $fallBackFutureReset = New-RateLimitSnapshot `
+    ([pscustomobject]@{ used_percent = 25; window_minutes = 300; resets_at = $fallBackFutureResetUnix }) `
+    -Now $fallBackNow
+  Assert-Equal $fallBackFutureReset.isStale $false "snapshot uses UTC instant for fall-back staleness"
+  Assert-Equal $fallBackFutureReset.resetsAtLocal "2026-11-01 01:15" "fall-back reset keeps local display time"
+} finally {
+  $script:CodexQuotaDisplayTimeZone = $originalDisplayTimeZone
+}
+
 $rateLimitPayload = [pscustomobject]@{
   rateLimits = [pscustomobject]@{
     limitId = "codex"

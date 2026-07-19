@@ -497,8 +497,30 @@ function Get-CodexAppServerSnapshot {
   }
 }
 
+function Test-CodexQuotaResetIsStale {
+  param(
+    [object]$ResetUnixSeconds,
+    [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow
+  )
+
+  if ($null -eq $ResetUnixSeconds) {
+    return $false
+  }
+
+  try {
+    $resetInstant = [DateTimeOffset]::FromUnixTimeSeconds([int64]$ResetUnixSeconds)
+  } catch {
+    return $false
+  }
+
+  return $resetInstant -lt $Now.ToUniversalTime()
+}
+
 function New-RateLimitSnapshot {
-  param([object]$Limit)
+  param(
+    [object]$Limit,
+    [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow
+  )
 
   if ($null -eq $Limit) {
     return $null
@@ -512,14 +534,9 @@ function New-RateLimitSnapshot {
 
   $resetLocal = ConvertFrom-UnixSeconds $Limit.resets_at
   $resetText = $null
-  $isStale = $false
-  if ($null -ne $resetLocal) {
-    $nowLocal = [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]::Now, $script:CodexQuotaDisplayTimeZone).DateTime
-    if ($resetLocal -lt $nowLocal) {
-      $isStale = $true
-    } else {
-      $resetText = $resetLocal.ToString("yyyy-MM-dd HH:mm")
-    }
+  $isStale = Test-CodexQuotaResetIsStale -ResetUnixSeconds $Limit.resets_at -Now $Now
+  if ($null -ne $resetLocal -and -not $isStale) {
+    $resetText = $resetLocal.ToString("yyyy-MM-dd HH:mm")
   }
 
   return [pscustomobject]@{
