@@ -383,6 +383,7 @@ function New-BackdropImage {
   param(
     [object]$PrimaryRemaining = $null,
     [object]$SecondaryRemaining = $null,
+    [bool]$ShowSecondaryPanel = $false,
     [System.Drawing.Color]$PrimaryFill = $colors.CodexGreen,
     [System.Drawing.Color]$SecondaryFill = $colors.CodexGreen
   )
@@ -411,12 +412,14 @@ function New-BackdropImage {
 
   Draw-RoundRect $graphics ($layoutOffsetX + 8) 18 400 322 20 $colors.Card $colors.Border
   Draw-RoundRect $graphics ($layoutOffsetX + 22) 200 356 48 12 $colors.CardSoft $colors.Border
-  Draw-RoundRect $graphics ($layoutOffsetX + 22) 254 356 48 12 $colors.CardSoft $colors.Border
+  if ($ShowSecondaryPanel) {
+    Draw-RoundRect $graphics ($layoutOffsetX + 22) 254 356 48 12 $colors.CardSoft $colors.Border
+  }
 
   if ($null -ne $PrimaryRemaining) {
     Draw-QuotaBar $graphics ($layoutOffsetX + 34) 232 322 10 ([double]$PrimaryRemaining) $PrimaryFill
   }
-  if ($null -ne $SecondaryRemaining) {
+  if ($ShowSecondaryPanel -and $null -ne $SecondaryRemaining) {
     Draw-QuotaBar $graphics ($layoutOffsetX + 34) 286 322 10 ([double]$SecondaryRemaining) $SecondaryFill
   }
 
@@ -432,6 +435,7 @@ function Refresh-Backdrop {
   param(
     [object]$PrimaryRemaining = $null,
     [object]$SecondaryRemaining = $null,
+    [bool]$ShowSecondaryPanel = $false,
     [System.Drawing.Color]$PrimaryFill = $colors.CodexGreen,
     [System.Drawing.Color]$SecondaryFill = $colors.CodexGreen
   )
@@ -444,6 +448,7 @@ function Refresh-Backdrop {
   $script:backdropBox.Image = New-BackdropImage `
     -PrimaryRemaining $PrimaryRemaining `
     -SecondaryRemaining $SecondaryRemaining `
+    -ShowSecondaryPanel $ShowSecondaryPanel `
     -PrimaryFill $PrimaryFill `
     -SecondaryFill $SecondaryFill
   if ($null -ne $oldImage) {
@@ -653,6 +658,9 @@ $secondaryBar.TrackColor = $colors.Track
 $secondaryBar.BackColor = $colors.Track
 $secondaryBar.Visible = $false
 $secondaryReset = New-Label ((Get-CodexQuotaText -Key "quota.reset" -Language $script:CodexQuotaLanguage) -f "-") 174 253 200 18 7 "Regular" $colors.Muted
+$secondaryName.Visible = $false
+$secondaryPercent.Visible = $false
+$secondaryReset.Visible = $false
 
 $threadLabel = New-Label ("{0} -" -f (Get-CodexQuotaText -Key "status.lastRequest" -Language $script:CodexQuotaLanguage)) 22 300 356 18 8 "Regular" $colors.Muted
 $sourceLabel = New-Label "" 22 318 356 16 7 "Regular" $colors.SoftMuted
@@ -875,6 +883,9 @@ function Update-Widget {
     $primaryReset.Text = (Get-CodexQuotaText -Key "quota.reset" -Language $script:CodexQuotaLanguage) -f "-"
     $secondaryReset.Text = (Get-CodexQuotaText -Key "quota.reset" -Language $script:CodexQuotaLanguage) -f "-"
     $secondaryReset.Left = $secondaryResetDefaultLeft
+    $secondaryName.Visible = $false
+    $secondaryPercent.Visible = $false
+    $secondaryReset.Visible = $false
     $threadLabel.Text = "{0} -" -f (Get-CodexQuotaText -Key "status.lastRequest" -Language $script:CodexQuotaLanguage)
     $sourceLabel.Text = ""
     Refresh-Backdrop
@@ -913,6 +924,7 @@ function Update-Widget {
   $secondaryBar.Percent = 0
   $primaryBackdropRemaining = $null
   $secondaryBackdropRemaining = $null
+  $showSecondaryPanel = $false
   $primaryBackdropFill = $colors.CodexGreen
   $secondaryBackdropFill = $colors.CodexGreen
   $secondaryBar.Hide()
@@ -928,6 +940,7 @@ function Update-Widget {
   }
 
   if ($null -ne $secondary) {
+    $showSecondaryPanel = $true
     $secondaryName.Text = Get-CodexQuotaWindowLabel -WindowMinutes $secondary.windowMinutes -Language $script:CodexQuotaLanguage
     Set-BarPalette $secondaryBar $secondary.remainingPercent
     $secondaryBar.Percent = Percent-Or-Zero $secondary.remainingPercent
@@ -936,12 +949,16 @@ function Update-Widget {
     $secondaryPercent.Text = (Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f $secondary.remainingPercent
     $secondaryReset.Text = Get-CodexQuotaResetText -QuotaWindow $secondary -Language $script:CodexQuotaLanguage
   } elseif ($null -ne $snapshot.resetCredits -and $snapshot.resetCredits.availableCount -gt 0) {
+    $showSecondaryPanel = $true
     $secondaryBar.Hide()
     $secondaryName.Text = Get-CodexQuotaText -Key "quota.fullReset" -Language $script:CodexQuotaLanguage
     $secondaryPercent.Text = (Get-CodexQuotaText -Key "quota.availableCount" -Language $script:CodexQuotaLanguage) -f $snapshot.resetCredits.availableCount
     $secondaryReset.Left = $secondaryResetDefaultLeft + 20
     $secondaryReset.Text = Get-CodexQuotaText -Key "quota.account" -Language $script:CodexQuotaLanguage
   }
+  $secondaryName.Visible = $showSecondaryPanel
+  $secondaryPercent.Visible = $showSecondaryPanel
+  $secondaryReset.Visible = $showSecondaryPanel
 
   if ($null -eq $primary -and $null -eq $secondary -and $snapshot.appServerStatus -notin @("ok", "not-requested")) {
     $status.Text = Get-CodexQuotaAppServerMessage -Status $snapshot.appServerStatus -Language $script:CodexQuotaLanguage
@@ -962,6 +979,7 @@ function Update-Widget {
   Refresh-Backdrop `
     -PrimaryRemaining $primaryBackdropRemaining `
     -SecondaryRemaining $secondaryBackdropRemaining `
+    -ShowSecondaryPanel $showSecondaryPanel `
     -PrimaryFill $primaryBackdropFill `
     -SecondaryFill $secondaryBackdropFill
 }
