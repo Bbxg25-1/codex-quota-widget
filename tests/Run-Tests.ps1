@@ -371,7 +371,7 @@ Assert-Equal $widgetSource.Contains('$logoBox') $false "widget has no top logo c
 Assert-Equal $widgetSource.Contains('柔粉模式') $false "widget has no mode badge"
 Assert-Equal $widgetSource.Contains("class NativeDrag") $false "widget avoids failed native drag helper"
 Assert-Equal $widgetSource.Contains('{ get; set; } =') $false "widget Add-Type source supports Windows PowerShell C# compiler"
-Assert-Contains $widgetSource 'Add-Type -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing") -TypeDefinition' "widget Add-Type references WinForms and Drawing"
+Assert-Contains $widgetSource 'Add-Type -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing") -ErrorAction Stop -TypeDefinition' "widget Add-Type references WinForms and Drawing"
 Assert-Contains $widgetSource "[System.Windows.Forms.Control]::MousePosition" "widget uses screen-coordinate dragging"
 Assert-Contains $widgetSource '$script:dragOriginForm' "widget stores drag origin form position"
 Assert-Equal ($widgetSource.Contains('$form.Left = $form.Left +') -or $widgetSource.Contains('$form.Top = $form.Top +')) $false "widget avoids incremental scripted drag repositioning"
@@ -408,6 +408,62 @@ Assert-Equal $snapshotSource.Contains('method = "account/usage/read"') $true "of
 Assert-Contains $snapshotSource 'clientInfo = @{ name = "codex-quota-widget"; version = "0.4.0" }' "app-server initialize uses v0.4.0 client version"
 Assert-Equal $snapshotSource.Contains('method = "initialized"') $true "app-server initialized notification is sent"
 Assert-Equal $snapshotSource.Contains('"--listen"') $false "experimental websocket transport is removed"
+
+$widgetPath = Join-Path $repoRoot "scripts\Start-CodexQuotaWidget.ps1"
+Assert-Equal ([regex]::IsMatch($widgetSource, '\$\w+\.Paint\.Add\(')) $false "widget registers Paint handlers via Add_Paint"
+Assert-Equal ([regex]::IsMatch($widgetSource, 'System\.Drawing\.Font\(.*,\s*"?\$?\w*(Regular|Bold|Italic)"')) $false "widget passes FontStyle enum instead of ambiguous string"
+
+$compileProbe = @"
+`$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+`$src = Get-Content -Raw -Encoding UTF8 -LiteralPath '$widgetPath'
+`$block = [regex]::Match(`$src, "(?s)-TypeDefinition @'(.*?)'@").Groups[1].Value
+Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms -TypeDefinition `$block
+[void](New-Object CodexQuotaWidget.RoundedPanel)
+[void](New-Object CodexQuotaWidget.PercentBar)
+'COMPILE-OK'
+"@
+$probeFile = Join-Path ([System.IO.Path]::GetTempPath()) "cqw-compile-probe.ps1"
+Set-Content -LiteralPath $probeFile -Value $compileProbe -Encoding UTF8
+try {
+  $probeResult = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $probeFile 2>&1 | Out-String
+} finally {
+  Remove-Item -LiteralPath $probeFile -Force -ErrorAction SilentlyContinue
+}
+Assert-Contains $probeResult "COMPILE-OK" "widget custom controls compile under Windows PowerShell Add-Type"
+
+$smokeLog = Join-Path $env:LOCALAPPDATA "CodexQuotaWidget\startup-error.log"
+$smokeStderr = Join-Path ([System.IO.Path]::GetTempPath()) "cqw-smoke-stderr.txt"
+$smokeStdout = Join-Path ([System.IO.Path]::GetTempPath()) "cqw-smoke-stdout.txt"
+$mutexFree = $false
+$smokeMutex = New-Object System.Threading.Mutex($false, "Local\CodexQuotaWidget.SingleInstance")
+try { $mutexFree = $smokeMutex.WaitOne(0) } catch { $mutexFree = $false }
+if ($mutexFree) { $smokeMutex.ReleaseMutex() }
+$smokeMutex.Dispose()
+
+if (-not $mutexFree) {
+  Write-Output "SKIP: widget starts without errors (another instance is already running)"
+} else {
+  Remove-Item -LiteralPath $smokeLog -Force -ErrorAction SilentlyContinue
+  $smokeProcess = Start-Process powershell.exe `
+    -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$widgetPath`"" `
+    -RedirectStandardError $smokeStderr -RedirectStandardOutput $smokeStdout -WindowStyle Hidden -PassThru
+  try {
+    Start-Sleep -Seconds 10
+    $smokeErrors = @()
+    if (Test-Path -LiteralPath $smokeStderr) {
+      $smokeErrors = @(Get-Content -LiteralPath $smokeStderr | Where-Object { $_ -match '所在位置|At line:|FullyQualifiedErrorId' })
+    }
+    Assert-Equal $smokeErrors.Count 0 "widget starts without PowerShell errors"
+    Assert-Equal (Test-Path -LiteralPath $smokeLog) $false "widget startup produces no error log"
+  } finally {
+    if (-not $smokeProcess.HasExited) {
+      try { Stop-Process -Id $smokeProcess.Id -Force -ErrorAction SilentlyContinue } catch {}
+    }
+    Remove-Item -LiteralPath $smokeStderr, $smokeStdout -Force -ErrorAction SilentlyContinue
+  }
+}
 
 foreach ($scriptFile in Get-ChildItem -LiteralPath (Join-Path $repoRoot "scripts") -Filter "*.ps1" -File) {
   $bytes = [System.IO.File]::ReadAllBytes($scriptFile.FullName)

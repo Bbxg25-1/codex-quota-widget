@@ -10,6 +10,14 @@
 - 英文和简体中文 README 现在说明可解压到任意可写目录运行，不依赖固定安装路径。
 - 隐私行为没有变化：继续使用官方本机 Codex App Server `stdio`，不读取或传输 access token，session 降级数据仅保留在本机，也不注册开机启动。
 
+## 修复
+
+- 修复 Paint 事件注册方式，`$form.Paint.Add(...)` 改为 `$form.Add_Paint(...)`，此前三处绘制回调从未生效。
+- 修复 `System.Drawing.Font` 的歧义重载，字体样式改传 `[System.Drawing.FontStyle]` 枚举，此前标签字体设置会失败。
+- 未安装本机私有素材时不再于启动时报空路径错误。
+- 启动失败不再静默：编译失败会写入 `%LOCALAPPDATA%\CodexQuotaWidget\startup-error.log` 并弹出提示，启动期间的非终止错误也记入同一日志。
+- 新增自定义控件编译探针、真实启动冒烟测试，以及针对上述缺陷的静态断言。
+
 # v0.4.0 Release Notes
 
 ## Highlights
@@ -19,6 +27,14 @@
 - Windows PowerShell tests and tag-driven GitHub Release packaging now produce a portable ZIP.
 - Complete English and Simplified Chinese documentation explains portable use from any writable extracted folder rather than a fixed installation path.
 - Privacy behavior is unchanged: the widget uses the official local Codex App Server `stdio`, never reads or transmits access tokens, keeps session fallback data local-only, and creates no startup registration.
+
+## Fixes
+
+- Fixed Paint handler registration by replacing `$form.Paint.Add(...)` with `$form.Add_Paint(...)`; all three paint callbacks were previously dead.
+- Fixed the ambiguous `System.Drawing.Font` overload by passing a `[System.Drawing.FontStyle]` enum instead of a string.
+- Startup no longer reports an empty-path error when no private artwork is installed.
+- Startup failures are no longer silent: they are written to `%LOCALAPPDATA%\CodexQuotaWidget\startup-error.log` and surfaced in a dialog.
+- Added a control-compilation probe, a real startup smoke test, and static assertions covering the defects above.
 
 ---
 
