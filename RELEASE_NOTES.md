@@ -2,6 +2,12 @@
 
 > English release notes follow the Chinese section.
 
+## 性能
+
+- 启动不再等待 Codex App Server 握手：窗口立即显示，账户数据由后台线程获取后自动填入（此前首帧最长阻塞约 26 秒，且握手会同步执行两次）。
+- 手动刷新、10 分钟自动刷新和托盘唤起同样改为后台获取，界面不再卡死。
+- 每 5 秒定时刷新的 UI 线程开销从约 250 毫秒降到约 15 毫秒：Codex 进程检测缓存命中 PID（113 毫秒 → 约 1 毫秒），会话文件扫描按修改时间缓存且尾部读取从固定 4.7 MB 改为 256 KB 起步按需翻倍（134 毫秒 → 约 0 毫秒）。
+
 ## 修复
 
 - 修复自定义控件在 Windows PowerShell 5.1 下始终编译失败的问题：C# 属性初始化器改为构造函数内赋值（框架自带 `csc` 仅支持 C# 5），并为 `Add-Type` 补上 `-ReferencedAssemblies System.Drawing, System.Windows.Forms`。此前 `RoundedPanel` 和 `PercentBar` 从未创建成功。
@@ -15,6 +21,12 @@
 - 新增自定义控件编译探针、真实启动冒烟测试，以及针对上述四类缺陷的静态断言。
 
 # Unreleased
+
+## Performance
+
+- Startup no longer waits for the Codex App Server handshake: the window appears immediately and account data fills in from a background thread (first paint previously blocked for up to ~26 seconds, with the handshake running twice).
+- Manual refresh, the 10-minute auto refresh, and tray activation also fetch in the background, so the UI never freezes.
+- The 5-second tick dropped from ~250 ms to ~15 ms of UI-thread work: the Codex process check caches the matching PID (113 ms → ~1 ms), and the session-file scan caches per-file results by modification time with progressive tail reads starting at 256 KB instead of a fixed 4.7 MB (134 ms → ~0 ms).
 
 ## Fixes
 

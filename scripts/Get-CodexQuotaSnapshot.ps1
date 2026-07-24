@@ -15,6 +15,10 @@ try {
 $script:CodexAppServerCache = $null
 $script:CodexAppServerCacheAt = [DateTimeOffset]::MinValue
 $script:CodexAppServerLastStatus = "not-requested"
+$script:CodexProcessCachedPid = $null
+$script:CodexProcessCachedResult = $false
+$script:CodexProcessCheckedAt = [DateTimeOffset]::MinValue
+$script:TokenCountEventCache = @{}
 
 function Test-CodexDesktopProcessRecord {
   param([object]$ProcessRecord)
@@ -42,12 +46,32 @@ function Test-CodexDesktopProcessRecord {
 }
 
 function Test-CodexProcess {
+  $now = [DateTimeOffset]::Now
+  if (($now - $script:CodexProcessCheckedAt).TotalSeconds -lt 2) {
+    return $script:CodexProcessCachedResult
+  }
+
+  if ($null -ne $script:CodexProcessCachedPid) {
+    $cachedProcess = Get-Process -Id $script:CodexProcessCachedPid -ErrorAction SilentlyContinue
+    if ($null -ne $cachedProcess -and (Test-CodexDesktopProcessRecord $cachedProcess)) {
+      $script:CodexProcessCheckedAt = $now
+      $script:CodexProcessCachedResult = $true
+      return $true
+    }
+    $script:CodexProcessCachedPid = $null
+  }
+
   foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
     if (Test-CodexDesktopProcessRecord $process) {
+      $script:CodexProcessCachedPid = $process.Id
+      $script:CodexProcessCheckedAt = $now
+      $script:CodexProcessCachedResult = $true
       return $true
     }
   }
 
+  $script:CodexProcessCheckedAt = $now
+  $script:CodexProcessCachedResult = $false
   return $false
 }
 
@@ -379,12 +403,11 @@ function Get-CodexAppServerSnapshot {
   )
 
   $now = [DateTimeOffset]::Now
-  if (-not $ForceRefresh -and $null -ne $script:CodexAppServerCache -and
-      ($now - $script:CodexAppServerCacheAt).TotalSeconds -lt $CacheSeconds) {
-    $script:CodexAppServerLastStatus = $script:CodexAppServerCache.status
-    return $script:CodexAppServerCache
-  }
-  if (-not $ForceRefresh -and $null -eq $script:CodexAppServerCache) {
+  if (-not $ForceRefresh) {
+    if ($null -ne $script:CodexAppServerCache) {
+      $script:CodexAppServerLastStatus = $script:CodexAppServerCache.status
+      return $script:CodexAppServerCache
+    }
     $script:CodexAppServerLastStatus = "not-requested"
     return $null
   }
@@ -544,47 +567,55 @@ function Get-LastTokenCountEventInFile {
     [int]$TailLines
   )
 
-  try {
-    $stream = [System.IO.File]::Open($FilePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
-  } catch {
-    return $null
-  }
+  $maxBytes = [Math]::Max(65536, $TailLines * 4096)
+  $tailBytes = 262144
 
-  try {
-    $targetBytes = [Math]::Max(65536, $TailLines * 4096)
-    $bytesToRead = [int][Math]::Min($stream.Length, $targetBytes)
-    if ($bytesToRead -le 0) {
+  while ($true) {
+    try {
+      $stream = [System.IO.File]::Open($FilePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    } catch {
       return $null
     }
 
-    $buffer = New-Object byte[] $bytesToRead
-    [void]$stream.Seek(-1 * $bytesToRead, [System.IO.SeekOrigin]::End)
-    [void]$stream.Read($buffer, 0, $bytesToRead)
-    $text = [System.Text.Encoding]::UTF8.GetString($buffer)
-  } finally {
-    $stream.Dispose()
-  }
-
-  $lines = @($text -split "`r?`n")
-
-  for ($index = $lines.Count - 1; $index -ge 0; $index--) {
-    $line = $lines[$index]
-    if (-not $line -or $line.IndexOf('"token_count"') -lt 0) {
-      continue
-    }
-
     try {
-      $event = $line | ConvertFrom-Json -ErrorAction Stop
-    } catch {
-      continue
+      $bytesToRead = [int][Math]::Min($stream.Length, [Math]::Min($tailBytes, $maxBytes))
+      if ($bytesToRead -le 0) {
+        return $null
+      }
+      $coveredWholeFile = $bytesToRead -ge $stream.Length
+
+      $buffer = New-Object byte[] $bytesToRead
+      [void]$stream.Seek(-1 * $bytesToRead, [System.IO.SeekOrigin]::End)
+      [void]$stream.Read($buffer, 0, $bytesToRead)
+      $text = [System.Text.Encoding]::UTF8.GetString($buffer)
+    } finally {
+      $stream.Dispose()
     }
 
-    if ($event.type -eq "event_msg" -and $event.payload.type -eq "token_count") {
-      return $event
+    $lines = @($text -split "`r?`n")
+
+    for ($index = $lines.Count - 1; $index -ge 0; $index--) {
+      $line = $lines[$index]
+      if (-not $line -or $line.IndexOf('"token_count"') -lt 0) {
+        continue
+      }
+
+      try {
+        $event = $line | ConvertFrom-Json -ErrorAction Stop
+      } catch {
+        continue
+      }
+
+      if ($event.type -eq "event_msg" -and $event.payload.type -eq "token_count") {
+        return $event
+      }
     }
+
+    if ($coveredWholeFile -or $bytesToRead -ge $maxBytes) {
+      return $null
+    }
+    $tailBytes = $tailBytes * 4
   }
-
-  return $null
 }
 
 function Get-LatestTokenCountEvent {
@@ -603,7 +634,7 @@ function Get-LatestTokenCountEvent {
     Select-Object -First $MaxFiles
 
   foreach ($file in $files) {
-    $event = Get-LastTokenCountEventInFile -FilePath $file.FullName -TailLines $TailLines
+    $event = Get-CachedLastTokenCountEvent -File $file -TailLines $TailLines
     if ($null -ne $event) {
       return [pscustomobject]@{
         file = $file.FullName
@@ -613,6 +644,26 @@ function Get-LatestTokenCountEvent {
   }
 
   return $null
+}
+
+function Get-CachedLastTokenCountEvent {
+  param(
+    [System.IO.FileInfo]$File,
+    [int]$TailLines
+  )
+
+  $cached = $script:TokenCountEventCache[$File.FullName]
+  if ($null -ne $cached -and $cached.LastWriteTimeUtc -eq $File.LastWriteTimeUtc -and $cached.Length -eq $File.Length) {
+    return $cached.Event
+  }
+
+  $event = Get-LastTokenCountEventInFile -FilePath $File.FullName -TailLines $TailLines
+  $script:TokenCountEventCache[$File.FullName] = @{
+    LastWriteTimeUtc = $File.LastWriteTimeUtc
+    Length = $File.Length
+    Event = $event
+  }
+  return $event
 }
 
 function Get-LocalTokenTotals {
@@ -642,7 +693,7 @@ function Get-LocalTokenTotals {
   $files = Get-ChildItem -LiteralPath $SessionsRoot -Recurse -Filter "*.jsonl" -File -ErrorAction SilentlyContinue |
     Sort-Object LastWriteTime -Descending
   foreach ($file in $files) {
-    $event = Get-LastTokenCountEventInFile -FilePath $file.FullName -TailLines $TailLines
+    $event = Get-CachedLastTokenCountEvent -File $file -TailLines $TailLines
     if ($null -eq $event) {
       continue
     }
@@ -692,7 +743,8 @@ function Get-TodayTokenTotals {
   $reasoningOutputTokens = [int64]0
   $totalTokens = [int64]0
 
-  $files = Get-ChildItem -LiteralPath $SessionsRoot -Recurse -Filter "*.jsonl" -File -ErrorAction SilentlyContinue
+  $files = Get-ChildItem -LiteralPath $SessionsRoot -Recurse -Filter "*.jsonl" -File -ErrorAction SilentlyContinue |
+    Where-Object { [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]$_.LastWriteTime, $script:CodexQuotaDisplayTimeZone).Date -ge $today }
   foreach ($file in $files) {
     try {
       $stream = [System.IO.File]::Open($file.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
@@ -781,9 +833,20 @@ function Get-CodexQuotaSnapshot {
       reasoningOutputTokens = $null
       source = "codex-app-server"
     }
-  } else {
+  } elseif ($script:CodexAppServerLastStatus -ne "not-requested") {
     $localTotals = Get-LocalTokenTotals -SessionsRoot $sessionsRoot -TailLines $TotalTailLines
     $todayTotals = Get-TodayTokenTotals -SessionsRoot $sessionsRoot
+  } else {
+    # 账户数据尚未请求（后台握手进行中）：先显示占位，避免在 UI 线程上做全量会话扫描
+    $todayTotals = [pscustomobject]@{
+      eventCount = $null
+      totalTokens = $null
+      inputTokens = $null
+      cachedInputTokens = $null
+      outputTokens = $null
+      reasoningOutputTokens = $null
+      source = "pending"
+    }
   }
   $running = Test-CodexProcess
 

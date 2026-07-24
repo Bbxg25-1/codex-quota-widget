@@ -277,6 +277,11 @@ Assert-Equal $snapshotSource.Contains("backend-api/wham/profiles/me") $false "pr
 Assert-Equal $snapshotSource.Contains('method = "account/usage/read"') $true "official account usage method is used"
 Assert-Equal $snapshotSource.Contains('method = "initialized"') $true "app-server initialized notification is sent"
 Assert-Equal $snapshotSource.Contains('"--listen"') $false "experimental websocket transport is removed"
+Assert-Contains $snapshotSource '$script:CodexProcessCachedPid' "codex process check caches the last matching pid"
+Assert-Contains $snapshotSource '$script:TokenCountEventCache' "token-count lookup caches per-file results"
+Assert-Contains $snapshotSource '$tailBytes = 262144' "token-count lookup reads file tails progressively"
+Assert-Contains $widgetSource 'Start-CodexAppServerBackgroundRefresh' "widget refreshes app-server data in the background"
+Assert-Equal $widgetSource.Contains('Update-Widget -ForceProfileRefresh') $false "widget never blocks the UI thread on a forced app-server fetch"
 
 foreach ($scriptFile in Get-ChildItem -LiteralPath (Join-Path $repoRoot "scripts") -Filter "*.ps1" -File) {
   $bytes = [System.IO.File]::ReadAllBytes($scriptFile.FullName)

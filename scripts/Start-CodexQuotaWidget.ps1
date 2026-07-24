@@ -632,13 +632,7 @@ $refreshButton.Add_Click({
   $script:Refreshing = $true
   $refreshButton.Enabled = $false
   $refreshButton.Text = "刷新中"
-  try {
-    Update-Widget -ForceProfileRefresh
-  } finally {
-    $refreshButton.Text = "刷新"
-    $refreshButton.Enabled = $true
-    $script:Refreshing = $false
-  }
+  Start-CodexAppServerBackgroundRefresh
 })
 
 $title = New-Label "" 22 42 240 28 13 "Bold" $colors.Ink
@@ -832,7 +826,8 @@ $showItem.Add_Click({
   $script:ManualHidden = $false
   $form.Show()
   $form.Activate()
-  Update-Widget -ForceProfileRefresh
+  Update-Widget
+  Start-CodexAppServerBackgroundRefresh
 })
 $exitItem.Add_Click({ $form.Close() })
 $notify.ContextMenuStrip = $menu
@@ -840,21 +835,19 @@ $notify.Add_DoubleClick({
   $script:ManualHidden = $false
   $form.Show()
   $form.Activate()
-  Update-Widget -ForceProfileRefresh
+  Update-Widget
+  Start-CodexAppServerBackgroundRefresh
 })
 
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = [Math]::Max(1, $RefreshSeconds) * 1000
 
 function Update-Widget {
-  param([switch]$ForceProfileRefresh)
-
   if ($script:DraggingWindow) {
     return
   }
 
-  $shouldForceRefresh = $ForceProfileRefresh -or ((-not $form.Visible) -and (-not $script:ManualHidden) -and (Test-CodexProcess))
-  $snapshot = Get-CodexQuotaSnapshot -CodexHome $CodexHome -ForceProfileRefresh:$shouldForceRefresh
+  $snapshot = Get-CodexQuotaSnapshot -CodexHome $CodexHome
 
   if (-not $snapshot.codexRunning) {
     $script:ManualHidden = $false
@@ -874,6 +867,7 @@ function Update-Widget {
   if (-not $form.Visible -and -not $script:ManualHidden) {
     $form.Show()
     $form.Activate()
+    Start-CodexAppServerBackgroundRefresh
   }
 
   if ($snapshot.status -ne "ok") {
@@ -975,12 +969,62 @@ function Update-Widget {
   Refresh-Backdrop
 }
 
+$script:AppServerRefreshPowerShell = $null
+$script:AppServerRefreshHandle = $null
+
+$script:AppServerPollTimer = New-Object System.Windows.Forms.Timer
+$script:AppServerPollTimer.Interval = 500
+$script:AppServerPollTimer.Add_Tick({
+  if ($null -eq $script:AppServerRefreshHandle -or -not $script:AppServerRefreshHandle.IsCompleted) {
+    return
+  }
+
+  $script:AppServerPollTimer.Stop()
+  $result = $null
+  try {
+    $output = $script:AppServerRefreshPowerShell.EndInvoke($script:AppServerRefreshHandle)
+    if ($output.Count -gt 0) {
+      $result = $output[$output.Count - 1]
+    }
+  } catch {
+  } finally {
+    $script:AppServerRefreshPowerShell.Dispose()
+    $script:AppServerRefreshPowerShell = $null
+    $script:AppServerRefreshHandle = $null
+  }
+
+  if ($null -ne $result) {
+    $script:CodexAppServerCache = $result
+    $script:CodexAppServerCacheAt = [DateTimeOffset]::Now
+    $script:CodexAppServerLastStatus = $result.status
+  }
+  if ($script:Refreshing) {
+    $script:Refreshing = $false
+    $refreshButton.Text = "刷新"
+    $refreshButton.Enabled = $true
+  }
+  Update-Widget
+})
+
+function Start-CodexAppServerBackgroundRefresh {
+  if ($null -ne $script:AppServerRefreshHandle) {
+    return
+  }
+
+  $ps = [PowerShell]::Create()
+  [void]$ps.AddScript('param($snapshotScriptPath) . $snapshotScriptPath; Get-CodexAppServerSnapshot -ForceRefresh')
+  [void]$ps.AddArgument($snapshotScript)
+  $script:AppServerRefreshPowerShell = $ps
+  $script:AppServerRefreshHandle = $ps.BeginInvoke()
+  $script:AppServerPollTimer.Start()
+}
+
 $timer.Add_Tick({ Update-Widget })
 
 $profileRefreshTimer = New-Object System.Windows.Forms.Timer
 $profileRefreshTimer.Interval = 10 * 60 * 1000
 $profileRefreshTimer.Add_Tick({
-  Update-Widget -ForceProfileRefresh
+  Start-CodexAppServerBackgroundRefresh
 })
 
 $showSignalTimer = New-Object System.Windows.Forms.Timer
@@ -997,12 +1041,9 @@ $showSignalTimer.Add_Tick({
     }
     $form.WindowState = [System.Windows.Forms.FormWindowState]::Normal
     $form.Activate()
-    Update-Widget -ForceProfileRefresh
+    Update-Widget
+    Start-CodexAppServerBackgroundRefresh
   }
-})
-
-$form.Add_Shown({
-  Update-Widget -ForceProfileRefresh
 })
 
 $form.Add_FormClosed({
@@ -1012,6 +1053,14 @@ $form.Add_FormClosed({
   $profileRefreshTimer.Dispose()
   $showSignalTimer.Stop()
   $showSignalTimer.Dispose()
+  $script:AppServerPollTimer.Stop()
+  $script:AppServerPollTimer.Dispose()
+  if ($null -ne $script:AppServerRefreshPowerShell) {
+    try { $script:AppServerRefreshPowerShell.Stop() } catch {}
+    try { $script:AppServerRefreshPowerShell.Dispose() } catch {}
+    $script:AppServerRefreshPowerShell = $null
+    $script:AppServerRefreshHandle = $null
+  }
   $notify.Visible = $false
   $notify.Dispose()
   if ($null -ne $characterImage) { $characterImage.Dispose() }
@@ -1027,7 +1076,8 @@ $form.Add_FormClosed({
 $timer.Start()
 $profileRefreshTimer.Start()
 $showSignalTimer.Start()
-[void](Update-Widget -ForceProfileRefresh)
+[void](Update-Widget)
+Start-CodexAppServerBackgroundRefresh
 if ($Error.Count -gt 0) {
   $details = ($Error | ForEach-Object { $_.ToString() }) -join "`n  "
   Write-CodexQuotaStartupLog "启动期间发生 $($Error.Count) 个非终止错误：`n  $details"
