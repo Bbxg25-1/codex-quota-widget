@@ -211,6 +211,65 @@ Assert-Contains $widgetSource '$script:dragOriginForm' "widget stores drag origi
 Assert-Equal ($widgetSource.Contains('$form.Left = $form.Left +') -or $widgetSource.Contains('$form.Top = $form.Top +')) $false "widget avoids incremental scripted drag repositioning"
 Assert-Equal $widgetSource.Contains('New-Label "5小时额度"') $false "widget does not hard-code primary window label"
 Assert-Equal $widgetSource.Contains('New-Label "7天额度"') $false "widget does not hard-code secondary window label"
+
+$widgetPath = Join-Path $repoRoot "scripts\Start-CodexQuotaWidget.ps1"
+$typeBlock = [regex]::Match($widgetSource, "(?s)Add-Type[^@]*@'(.*?)'@").Groups[1].Value
+Assert-Equal ([regex]::IsMatch($typeBlock, '\{\s*get;\s*set;\s*\}\s*=')) $false "widget C# avoids C# 6 auto-property initializers"
+Assert-Contains $widgetSource "-ReferencedAssemblies System.Drawing, System.Windows.Forms" "widget Add-Type references drawing and forms assemblies"
+Assert-Equal ([regex]::IsMatch($widgetSource, '\$\w+\.Paint\.Add\(')) $false "widget registers Paint handlers via Add_Paint"
+Assert-Equal ([regex]::IsMatch($widgetSource, 'New-Object System\.Drawing\.Font\([^)]*,\s*"(Regular|Bold|Italic)"')) $false "widget passes FontStyle enum instead of ambiguous string"
+
+$compileProbe = @"
+`$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+`$src = Get-Content -Raw -Encoding UTF8 -LiteralPath '$widgetPath'
+`$block = [regex]::Match(`$src, "(?s)Add-Type[^@]*@'(.*?)'@").Groups[1].Value
+Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms -TypeDefinition `$block
+[void](New-Object CodexQuotaWidget.RoundedPanel)
+[void](New-Object CodexQuotaWidget.PercentBar)
+'COMPILE-OK'
+"@
+$probeFile = Join-Path ([System.IO.Path]::GetTempPath()) "cqw-compile-probe.ps1"
+Set-Content -LiteralPath $probeFile -Value $compileProbe -Encoding UTF8
+try {
+  $probeResult = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $probeFile 2>&1 | Out-String
+} finally {
+  Remove-Item -LiteralPath $probeFile -Force -ErrorAction SilentlyContinue
+}
+Assert-Contains $probeResult "COMPILE-OK" "widget custom controls compile under Windows PowerShell Add-Type"
+
+$smokeLog = Join-Path $env:LOCALAPPDATA "CodexQuotaWidget\startup-error.log"
+$smokeStderr = Join-Path ([System.IO.Path]::GetTempPath()) "cqw-smoke-stderr.txt"
+$smokeStdout = Join-Path ([System.IO.Path]::GetTempPath()) "cqw-smoke-stdout.txt"
+$mutexFree = $false
+$smokeMutex = New-Object System.Threading.Mutex($false, "Local\CodexQuotaWidget.SingleInstance")
+try { $mutexFree = $smokeMutex.WaitOne(0) } catch { $mutexFree = $false }
+if ($mutexFree) { $smokeMutex.ReleaseMutex() }
+$smokeMutex.Dispose()
+
+if (-not $mutexFree) {
+  Write-Output "SKIP: widget starts without errors (another instance is already running)"
+} else {
+  Remove-Item -LiteralPath $smokeLog -Force -ErrorAction SilentlyContinue
+  $smokeProcess = Start-Process powershell.exe `
+    -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$widgetPath`"" `
+    -RedirectStandardError $smokeStderr -RedirectStandardOutput $smokeStdout -WindowStyle Hidden -PassThru
+  try {
+    Start-Sleep -Seconds 10
+    $smokeErrors = @()
+    if (Test-Path -LiteralPath $smokeStderr) {
+      $smokeErrors = @(Get-Content -LiteralPath $smokeStderr | Where-Object { $_ -match '所在位置|At line:|FullyQualifiedErrorId' })
+    }
+    Assert-Equal $smokeErrors.Count 0 "widget starts without PowerShell errors"
+    Assert-Equal (Test-Path -LiteralPath $smokeLog) $false "widget startup produces no error log"
+  } finally {
+    if (-not $smokeProcess.HasExited) {
+      try { Stop-Process -Id $smokeProcess.Id -Force -ErrorAction SilentlyContinue } catch {}
+    }
+    Remove-Item -LiteralPath $smokeStderr, $smokeStdout -Force -ErrorAction SilentlyContinue
+  }
+}
 Assert-Contains $widgetSource '$secondaryReset.Left = $secondaryResetDefaultLeft + 20' "reset-credit text has dedicated spacing"
 
 $snapshotSource = Get-Content -Raw -Encoding UTF8 $snapshotScript

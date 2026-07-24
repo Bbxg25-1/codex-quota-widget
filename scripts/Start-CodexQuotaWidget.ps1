@@ -31,10 +31,49 @@ if (-not $createdNew) {
 $script:IsSingleInstanceOwner = $true
 $script:ShowEvent = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, $script:ShowEventName)
 
+$script:StartupLogPath = Join-Path $env:LOCALAPPDATA "CodexQuotaWidget\startup-error.log"
+
+function Write-CodexQuotaStartupLog {
+  param([string]$Message)
+
+  try {
+    $logDir = Split-Path -Parent $script:StartupLogPath
+    if (-not (Test-Path -LiteralPath $logDir)) {
+      [void](New-Item -ItemType Directory -Path $logDir -Force)
+    }
+    $stamp = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+    Add-Content -LiteralPath $script:StartupLogPath -Value "[$stamp] $Message" -Encoding UTF8
+  } catch {
+  }
+}
+
+function Close-CodexQuotaStartupFailure {
+  param([string]$Message)
+
+  Write-CodexQuotaStartupLog $Message
+  try {
+    [void][System.Windows.Forms.MessageBox]::Show(
+      "Codex 额度小窗启动失败。`n`n$Message`n`n详细日志：$script:StartupLogPath",
+      "Codex 额度小窗",
+      [System.Windows.Forms.MessageBoxButtons]::OK,
+      [System.Windows.Forms.MessageBoxIcon]::Error
+    )
+  } catch {
+  }
+  if ($script:IsSingleInstanceOwner -and $null -ne $script:SingleInstanceMutex) {
+    try { $script:SingleInstanceMutex.ReleaseMutex() } catch {}
+    $script:SingleInstanceMutex.Dispose()
+  }
+  if ($null -ne $script:ShowEvent) {
+    $script:ShowEvent.Dispose()
+  }
+}
+
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-Add-Type -TypeDefinition @'
+try {
+  Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms -ErrorAction Stop -TypeDefinition @'
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -42,12 +81,16 @@ using System.Windows.Forms;
 
 namespace CodexQuotaWidget {
   public class RoundedPanel : Panel {
-    public int Radius { get; set; } = 16;
-    public Color FillColor { get; set; } = Color.White;
-    public Color StrokeColor { get; set; } = Color.FromArgb(230, 224, 216);
-    public int StrokeWidth { get; set; } = 1;
+    public int Radius { get; set; }
+    public Color FillColor { get; set; }
+    public Color StrokeColor { get; set; }
+    public int StrokeWidth { get; set; }
 
     public RoundedPanel() {
+      this.Radius = 16;
+      this.FillColor = Color.White;
+      this.StrokeColor = Color.FromArgb(230, 224, 216);
+      this.StrokeWidth = 1;
       this.SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
       this.DoubleBuffered = true;
       this.BackColor = Color.Transparent;
@@ -88,12 +131,16 @@ namespace CodexQuotaWidget {
       }
     }
 
-    public Color TrackColor { get; set; } = Color.FromArgb(235, 230, 224);
-    public Color FillColor { get; set; } = Color.FromArgb(47, 93, 80);
-    public Color GlowColor { get; set; } = Color.FromArgb(247, 168, 200);
-    public int Radius { get; set; } = 7;
+    public Color TrackColor { get; set; }
+    public Color FillColor { get; set; }
+    public Color GlowColor { get; set; }
+    public int Radius { get; set; }
 
     public PercentBar() {
+      this.TrackColor = Color.FromArgb(235, 230, 224);
+      this.FillColor = Color.FromArgb(47, 93, 80);
+      this.GlowColor = Color.FromArgb(247, 168, 200);
+      this.Radius = 7;
       this.SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
       this.DoubleBuffered = true;
       this.Height = 14;
@@ -133,6 +180,10 @@ namespace CodexQuotaWidget {
 
 }
 '@
+} catch {
+  Close-CodexQuotaStartupFailure "自定义控件编译失败：$($_.Exception.Message)"
+  return
+}
 
 $colors = @{
   Shell = [System.Drawing.Color]::FromArgb(255, 246, 250)
@@ -228,7 +279,7 @@ function New-Label {
   $label.Text = $Text
   $label.Location = New-Object System.Drawing.Point($X, $Y)
   $label.Size = New-Object System.Drawing.Size($Width, $Height)
-  $label.Font = New-Object System.Drawing.Font($script:CodexQuotaFontName, $Size, $Weight)
+  $label.Font = New-Object System.Drawing.Font($script:CodexQuotaFontName, $Size, [System.Drawing.FontStyle]$Weight)
   $label.ForeColor = $Color
   $label.BackColor = [System.Drawing.Color]::Transparent
   return $label
@@ -432,7 +483,7 @@ $form.ShowInTaskbar = $false
 $form.BackColor = $colors.Shell
 $widgetIcon = Get-WidgetIcon $headshotIconPath
 $form.Icon = $widgetIcon
-$form.Paint.Add({
+$form.Add_Paint({
   param($sender, $event)
   $g = $event.Graphics
   $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
@@ -471,7 +522,7 @@ $script:backdropBox.SendToBack()
 $card = New-RoundedPanel 8 8 400 322 $colors.Card 20
 $card.Left = $card.Left + $layoutOffsetX
 $card.Top = $card.Top + 10
-$card.Paint.Add({
+$card.Add_Paint({
   param($sender, $event)
   $g = $event.Graphics
   $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
@@ -513,7 +564,7 @@ if ($null -ne $characterImage) {
 } else {
   $characterFallback = New-RoundedPanel 16 218 122 128 ([System.Drawing.Color]::FromArgb(255, 239, 247)) 28
   $characterFallback.StrokeColor = [System.Drawing.Color]::FromArgb(235, 188, 211)
-  $characterFallback.Paint.Add({
+  $characterFallback.Add_Paint({
     param($sender, $event)
     $g = $event.Graphics
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
@@ -555,7 +606,7 @@ $close.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $close.FlatAppearance.BorderSize = 0
 $close.BackColor = $colors.Card
 $close.ForeColor = $colors.Muted
-$close.Font = New-Object System.Drawing.Font($script:CodexQuotaFontName, 8, "Regular")
+$close.Font = New-Object System.Drawing.Font($script:CodexQuotaFontName, 8, [System.Drawing.FontStyle]::Regular)
 $close.Add_Click({
   $script:ManualHidden = $true
   $form.Hide()
@@ -571,7 +622,7 @@ $refreshButton.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $refreshButton.FlatAppearance.BorderSize = 0
 $refreshButton.BackColor = [System.Drawing.Color]::FromArgb(255, 244, 248)
 $refreshButton.ForeColor = $colors.CodexGreen
-$refreshButton.Font = New-Object System.Drawing.Font($script:CodexQuotaFontName, 7, "Bold")
+$refreshButton.Font = New-Object System.Drawing.Font($script:CodexQuotaFontName, 7, [System.Drawing.FontStyle]::Bold)
 $refreshButton.Cursor = [System.Windows.Forms.Cursors]::Hand
 $refreshButton.Add_Click({
   if ($script:Refreshing) {
@@ -977,4 +1028,8 @@ $timer.Start()
 $profileRefreshTimer.Start()
 $showSignalTimer.Start()
 [void](Update-Widget -ForceProfileRefresh)
+if ($Error.Count -gt 0) {
+  $details = ($Error | ForEach-Object { $_.ToString() }) -join "`n  "
+  Write-CodexQuotaStartupLog "启动期间发生 $($Error.Count) 个非终止错误：`n  $details"
+}
 [void][System.Windows.Forms.Application]::Run($form)

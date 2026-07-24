@@ -1,3 +1,33 @@
+# 未发布
+
+> English release notes follow the Chinese section.
+
+## 修复
+
+- 修复自定义控件在 Windows PowerShell 5.1 下始终编译失败的问题：C# 属性初始化器改为构造函数内赋值（框架自带 `csc` 仅支持 C# 5），并为 `Add-Type` 补上 `-ReferencedAssemblies System.Drawing, System.Windows.Forms`。此前 `RoundedPanel` 和 `PercentBar` 从未创建成功。
+- 修复 Paint 事件注册方式，`$form.Paint.Add(...)` 改为 `$form.Add_Paint(...)`，此前三处绘制回调从未生效。
+- 修复 `System.Drawing.Font` 的歧义重载，字体样式改传 `[System.Drawing.FontStyle]` 枚举，此前所有标签的字体设置均失败。
+- 启动失败不再静默：编译失败会写入 `%LOCALAPPDATA%\CodexQuotaWidget\startup-error.log` 并弹出提示，启动期间的非终止错误也记入同一日志。
+
+## 测试
+
+- 新增自定义控件编译探针、真实启动冒烟测试，以及针对上述四类缺陷的静态断言。
+
+# Unreleased
+
+## Fixes
+
+- Fixed custom controls never compiling under Windows PowerShell 5.1: moved C# property initializers into constructors (the in-box `csc` only supports C# 5) and added `-ReferencedAssemblies System.Drawing, System.Windows.Forms` to `Add-Type`.
+- Fixed Paint handler registration by replacing `$form.Paint.Add(...)` with `$form.Add_Paint(...)`; all three paint callbacks were previously dead.
+- Fixed the ambiguous `System.Drawing.Font` overload by passing a `[System.Drawing.FontStyle]` enum instead of a string.
+- Startup failures are no longer silent: they are written to `%LOCALAPPDATA%\CodexQuotaWidget\startup-error.log` and surfaced in a dialog.
+
+## Tests
+
+- Added a control-compilation probe, a real startup smoke test, and static assertions covering the four defects above.
+
+---
+
 # v0.3.0 更新说明
 
 > English release notes follow the Chinese section.
