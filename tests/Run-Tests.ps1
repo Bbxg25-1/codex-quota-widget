@@ -217,7 +217,7 @@ $typeBlock = [regex]::Match($widgetSource, "(?s)Add-Type[^@]*@'(.*?)'@").Groups[
 Assert-Equal ([regex]::IsMatch($typeBlock, '\{\s*get;\s*set;\s*\}\s*=')) $false "widget C# avoids C# 6 auto-property initializers"
 Assert-Contains $widgetSource "-ReferencedAssemblies System.Drawing, System.Windows.Forms" "widget Add-Type references drawing and forms assemblies"
 Assert-Equal ([regex]::IsMatch($widgetSource, '\$\w+\.Paint\.Add\(')) $false "widget registers Paint handlers via Add_Paint"
-Assert-Equal ([regex]::IsMatch($widgetSource, 'New-Object System\.Drawing\.Font\([^)]*,\s*"(Regular|Bold|Italic)"')) $false "widget passes FontStyle enum instead of ambiguous string"
+Assert-Equal ([regex]::IsMatch($widgetSource, 'System\.Drawing\.Font\(.*,\s*"?\$?\w*(Regular|Bold|Italic)"')) $false "widget passes FontStyle enum instead of ambiguous string"
 
 $compileProbe = @"
 `$ErrorActionPreference = 'Stop'

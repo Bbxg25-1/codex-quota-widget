@@ -308,7 +308,7 @@ function New-RoundedPanel {
 function Get-ImageOrNull {
   param([string]$Path)
 
-  if (-not (Test-Path -LiteralPath $Path)) {
+  if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
     return $null
   }
 
@@ -322,7 +322,7 @@ function Get-ImageOrNull {
 function Get-WidgetIcon {
   param([string]$Path)
 
-  if (Test-Path -LiteralPath $Path) {
+  if (-not [string]::IsNullOrWhiteSpace($Path) -and (Test-Path -LiteralPath $Path)) {
     try {
       $script:WidgetIconIsCustom = $true
       return New-Object System.Drawing.Icon($Path)
