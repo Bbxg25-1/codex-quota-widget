@@ -614,6 +614,17 @@ $close.Add_Click({
 
 $kicker = New-Label "CODEX 额度" 22 20 120 18 8 "Bold" $colors.CodexGreen
 
+function Set-RefreshButtonText {
+  param([string]$Text)
+
+  $rightEdge = $refreshButton.Right
+  $refreshButton.Text = $Text
+  $textSize = [System.Windows.Forms.TextRenderer]::MeasureText($Text, $refreshButton.Font)
+  $newWidth = [Math]::Max(38, $textSize.Width + 14)
+  $refreshButton.Width = $newWidth
+  $refreshButton.Left = $rightEdge - $newWidth
+}
+
 $refreshButton = New-Object System.Windows.Forms.Button
 $refreshButton.Text = "刷新"
 $refreshButton.Location = New-Object System.Drawing.Point(318, 18)
@@ -624,6 +635,7 @@ $refreshButton.BackColor = [System.Drawing.Color]::FromArgb(255, 244, 248)
 $refreshButton.ForeColor = $colors.CodexGreen
 $refreshButton.Font = New-Object System.Drawing.Font($script:CodexQuotaFontName, 7, [System.Drawing.FontStyle]::Bold)
 $refreshButton.Cursor = [System.Windows.Forms.Cursors]::Hand
+Set-RefreshButtonText "刷新"
 $refreshButton.Add_Click({
   if ($script:Refreshing) {
     return
@@ -631,7 +643,7 @@ $refreshButton.Add_Click({
 
   $script:Refreshing = $true
   $refreshButton.Enabled = $false
-  $refreshButton.Text = "刷新中"
+  Set-RefreshButtonText "刷新中"
   Start-CodexAppServerBackgroundRefresh
 })
 
@@ -1000,7 +1012,7 @@ $script:AppServerPollTimer.Add_Tick({
   }
   if ($script:Refreshing) {
     $script:Refreshing = $false
-    $refreshButton.Text = "刷新"
+    Set-RefreshButtonText "刷新"
     $refreshButton.Enabled = $true
   }
   Update-Widget
