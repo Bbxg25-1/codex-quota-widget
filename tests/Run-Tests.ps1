@@ -408,6 +408,11 @@ Assert-Equal $snapshotSource.Contains('method = "account/usage/read"') $true "of
 Assert-Contains $snapshotSource 'clientInfo = @{ name = "codex-quota-widget"; version = "0.4.0" }' "app-server initialize uses v0.4.0 client version"
 Assert-Equal $snapshotSource.Contains('method = "initialized"') $true "app-server initialized notification is sent"
 Assert-Equal $snapshotSource.Contains('"--listen"') $false "experimental websocket transport is removed"
+Assert-Contains $snapshotSource '$script:CodexProcessCachedPid' "codex process check caches the last matching pid"
+Assert-Contains $snapshotSource '$script:TokenCountEventCache' "token-count lookup caches per-file results"
+Assert-Contains $snapshotSource '$tailBytes = 262144' "token-count lookup reads file tails progressively"
+Assert-Contains $widgetSource 'Start-CodexAppServerBackgroundRefresh' "widget refreshes app-server data in the background"
+Assert-Equal $widgetSource.Contains('Update-Widget -ForceProfileRefresh') $false "widget never blocks the UI thread on a forced app-server fetch"
 
 $widgetPath = Join-Path $repoRoot "scripts\Start-CodexQuotaWidget.ps1"
 Assert-Equal ([regex]::IsMatch($widgetSource, '\$\w+\.Paint\.Add\(')) $false "widget registers Paint handlers via Add_Paint"

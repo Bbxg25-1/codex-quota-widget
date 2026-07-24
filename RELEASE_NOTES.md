@@ -10,6 +10,12 @@
 - 英文和简体中文 README 现在说明可解压到任意可写目录运行，不依赖固定安装路径。
 - 隐私行为没有变化：继续使用官方本机 Codex App Server `stdio`，不读取或传输 access token，session 降级数据仅保留在本机，也不注册开机启动。
 
+## 性能
+
+- 启动不再等待 Codex App Server 握手：窗口立即显示，账户数据由后台线程获取后自动填入（此前首帧最长阻塞约 26 秒，且握手会同步执行两次）。
+- 手动刷新、10 分钟自动刷新和托盘唤起同样改为后台获取，界面不再卡死。
+- 每 5 秒定时刷新的 UI 线程开销大幅下降：Codex 进程检测缓存命中 PID，会话文件扫描按修改时间缓存，尾部读取从固定 4.7 MB 改为 256 KB 起步按需翻倍，无账户数据时的兜底全量扫描改为按日期过滤并复用缓存。
+
 ## 修复
 
 - 修复 Paint 事件注册方式，`$form.Paint.Add(...)` 改为 `$form.Add_Paint(...)`，此前三处绘制回调从未生效。
@@ -27,6 +33,12 @@
 - Windows PowerShell tests and tag-driven GitHub Release packaging now produce a portable ZIP.
 - Complete English and Simplified Chinese documentation explains portable use from any writable extracted folder rather than a fixed installation path.
 - Privacy behavior is unchanged: the widget uses the official local Codex App Server `stdio`, never reads or transmits access tokens, keeps session fallback data local-only, and creates no startup registration.
+
+## Performance
+
+- Startup no longer waits for the Codex App Server handshake: the window appears immediately and account data fills in from a background thread (first paint previously blocked for up to ~26 seconds, with the handshake running twice).
+- Manual refresh, the 10-minute auto refresh, and tray activation also fetch in the background, so the UI never freezes.
+- The 5-second tick does far less UI-thread work: the Codex process check caches the matching PID, session-file scans cache per-file results by modification time, tail reads start at 256 KB instead of a fixed 4.7 MB, and the no-account-data fallback filters by date and reuses the cache.
 
 ## Fixes
 
