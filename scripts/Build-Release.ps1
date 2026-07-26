@@ -1,5 +1,5 @@
 param(
-  [string]$Version = "0.3.0",
+  [string]$Version = "0.4.0",
   [string]$OutputDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) "dist")
 )
 
@@ -15,6 +15,8 @@ $items = @(
   "scripts",
   "skills",
   "README.md",
+  "README.zh-CN.md",
+  "CONTRIBUTING.md",
   "LICENSE",
   "RELEASE_NOTES.md"
 )

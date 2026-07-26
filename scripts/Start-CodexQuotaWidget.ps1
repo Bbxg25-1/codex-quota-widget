@@ -5,10 +5,13 @@
 
 $snapshotScript = Join-Path $PSScriptRoot "Get-CodexQuotaSnapshot.ps1"
 $assetScript = Join-Path $PSScriptRoot "WidgetAssets.ps1"
+$localizationScript = Join-Path $PSScriptRoot "WidgetLocalization.ps1"
 $messageScript = Join-Path $PSScriptRoot "WidgetMessages.ps1"
+. $localizationScript
 . $snapshotScript
 . $assetScript
 . $messageScript
+$script:CodexQuotaLanguage = Resolve-CodexQuotaLanguage
 
 $script:SingleInstanceMutexName = "Local\CodexQuotaWidget.SingleInstance"
 $script:ShowEventName = "Local\CodexQuotaWidget.ShowWindow"
@@ -73,7 +76,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 try {
-  Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms -ErrorAction Stop -TypeDefinition @'
+  Add-Type -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing") -ErrorAction Stop -TypeDefinition @'
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -201,7 +204,7 @@ $colors = @{
   Track = [System.Drawing.Color]::FromArgb(236, 230, 224)
 }
 
-$script:CodexQuotaFontName = "Microsoft YaHei UI"
+$script:CodexQuotaFontName = if ($script:CodexQuotaLanguage -eq "zh-CN") { "Microsoft YaHei UI" } else { "Segoe UI" }
 try {
   [void](New-Object System.Drawing.FontFamily($script:CodexQuotaFontName))
 } catch {
@@ -222,10 +225,6 @@ $headshotIconPath = Get-CodexQuotaAssetPath `
   -PrivateFileNames @("icon.ico") `
   -BundledFileNames @("codex-quota-widget.ico")
 $layoutOffsetX = 132
-$script:PrimaryRemaining = 0.0
-$script:SecondaryRemaining = 0.0
-$script:PrimaryBarColor = $colors.CodexGreen
-$script:SecondaryBarColor = $colors.CodexGreen
 $script:backdropBox = $null
 $script:ManualHidden = $false
 $script:WidgetIconIsCustom = $false
@@ -424,6 +423,14 @@ function Draw-QuotaBar {
 }
 
 function New-BackdropImage {
+  param(
+    [object]$PrimaryRemaining = $null,
+    [object]$SecondaryRemaining = $null,
+    [bool]$ShowSecondaryPanel = $false,
+    [System.Drawing.Color]$PrimaryFill = $colors.CodexGreen,
+    [System.Drawing.Color]$SecondaryFill = $colors.CodexGreen
+  )
+
   $bitmap = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
   $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
   $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
@@ -448,10 +455,16 @@ function New-BackdropImage {
 
   Draw-RoundRect $graphics ($layoutOffsetX + 8) 18 400 322 20 $colors.Card $colors.Border
   Draw-RoundRect $graphics ($layoutOffsetX + 22) 200 356 48 12 $colors.CardSoft $colors.Border
-  Draw-RoundRect $graphics ($layoutOffsetX + 22) 254 356 48 12 $colors.CardSoft $colors.Border
+  if ($ShowSecondaryPanel) {
+    Draw-RoundRect $graphics ($layoutOffsetX + 22) 254 356 48 12 $colors.CardSoft $colors.Border
+  }
 
-  Draw-QuotaBar $graphics ($layoutOffsetX + 34) 232 322 10 $script:PrimaryRemaining $script:PrimaryBarColor
-  Draw-QuotaBar $graphics ($layoutOffsetX + 34) 286 322 10 $script:SecondaryRemaining $script:SecondaryBarColor
+  if ($null -ne $PrimaryRemaining) {
+    Draw-QuotaBar $graphics ($layoutOffsetX + 34) 232 322 10 ([double]$PrimaryRemaining) $PrimaryFill
+  }
+  if ($ShowSecondaryPanel -and $null -ne $SecondaryRemaining) {
+    Draw-QuotaBar $graphics ($layoutOffsetX + 34) 286 322 10 ([double]$SecondaryRemaining) $SecondaryFill
+  }
 
   $spark.Dispose()
   $rose.Dispose()
@@ -462,19 +475,32 @@ function New-BackdropImage {
 }
 
 function Refresh-Backdrop {
+  param(
+    [object]$PrimaryRemaining = $null,
+    [object]$SecondaryRemaining = $null,
+    [bool]$ShowSecondaryPanel = $false,
+    [System.Drawing.Color]$PrimaryFill = $colors.CodexGreen,
+    [System.Drawing.Color]$SecondaryFill = $colors.CodexGreen
+  )
+
   if ($null -eq $script:backdropBox) {
     return
   }
 
   $oldImage = $script:backdropBox.Image
-  $script:backdropBox.Image = New-BackdropImage
+  $script:backdropBox.Image = New-BackdropImage `
+    -PrimaryRemaining $PrimaryRemaining `
+    -SecondaryRemaining $SecondaryRemaining `
+    -ShowSecondaryPanel $ShowSecondaryPanel `
+    -PrimaryFill $PrimaryFill `
+    -SecondaryFill $SecondaryFill
   if ($null -ne $oldImage) {
     $oldImage.Dispose()
   }
 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Codex 额度小窗"
+$form.Text = Get-CodexQuotaText -Key "app.kicker" -Language $script:CodexQuotaLanguage
 $form.Size = New-Object System.Drawing.Size(552, 360)
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
 $form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
@@ -599,20 +625,20 @@ $upperArm = $null
 $lowerArm = $null
 
 $close = New-Object System.Windows.Forms.Button
-$close.Text = "关"
+$close.Text = Get-CodexQuotaText -Key "action.close" -Language $script:CodexQuotaLanguage
 $close.Location = New-Object System.Drawing.Point(360, 18)
 $close.Size = New-Object System.Drawing.Size(28, 24)
 $close.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $close.FlatAppearance.BorderSize = 0
 $close.BackColor = $colors.Card
 $close.ForeColor = $colors.Muted
-$close.Font = New-Object System.Drawing.Font($script:CodexQuotaFontName, 8, [System.Drawing.FontStyle]::Regular)
+$close.Font = New-Object System.Drawing.Font($script:CodexQuotaFontName, $(if ($script:CodexQuotaLanguage -eq "en") { 6 } else { 8 }), [System.Drawing.FontStyle]::Regular)
 $close.Add_Click({
   $script:ManualHidden = $true
   $form.Hide()
 })
 
-$kicker = New-Label "CODEX 额度" 22 20 120 18 8 "Bold" $colors.CodexGreen
+$kicker = New-Label (Get-CodexQuotaText -Key "app.kicker" -Language $script:CodexQuotaLanguage) 22 20 120 18 8 "Bold" $colors.CodexGreen
 
 function Set-RefreshButtonText {
   param([string]$Text)
@@ -620,22 +646,23 @@ function Set-RefreshButtonText {
   $rightEdge = $refreshButton.Right
   $refreshButton.Text = $Text
   $textSize = [System.Windows.Forms.TextRenderer]::MeasureText($Text, $refreshButton.Font)
-  $newWidth = [Math]::Max(38, $textSize.Width + 14)
+  $newWidth = [Math]::Max($refreshButtonWidth, $textSize.Width + 14)
   $refreshButton.Width = $newWidth
   $refreshButton.Left = $rightEdge - $newWidth
 }
 
 $refreshButton = New-Object System.Windows.Forms.Button
-$refreshButton.Text = "刷新"
-$refreshButton.Location = New-Object System.Drawing.Point(318, 18)
-$refreshButton.Size = New-Object System.Drawing.Size(38, 24)
+$refreshButton.Text = Get-CodexQuotaText -Key "action.refresh" -Language $script:CodexQuotaLanguage
+$refreshButtonWidth = if ($script:CodexQuotaLanguage -eq "en") { 64 } else { 38 }
+$refreshButton.Location = New-Object System.Drawing.Point((356 - $refreshButtonWidth), 18)
+$refreshButton.Size = New-Object System.Drawing.Size($refreshButtonWidth, 24)
 $refreshButton.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $refreshButton.FlatAppearance.BorderSize = 0
 $refreshButton.BackColor = [System.Drawing.Color]::FromArgb(255, 244, 248)
 $refreshButton.ForeColor = $colors.CodexGreen
-$refreshButton.Font = New-Object System.Drawing.Font($script:CodexQuotaFontName, 7, [System.Drawing.FontStyle]::Bold)
+$refreshButton.Font = New-Object System.Drawing.Font($script:CodexQuotaFontName, $(if ($script:CodexQuotaLanguage -eq "en") { 6 } else { 7 }), [System.Drawing.FontStyle]::Bold)
 $refreshButton.Cursor = [System.Windows.Forms.Cursors]::Hand
-Set-RefreshButtonText "刷新"
+Set-RefreshButtonText (Get-CodexQuotaText -Key "action.refresh" -Language $script:CodexQuotaLanguage)
 $refreshButton.Add_Click({
   if ($script:Refreshing) {
     return
@@ -643,43 +670,48 @@ $refreshButton.Add_Click({
 
   $script:Refreshing = $true
   $refreshButton.Enabled = $false
-  Set-RefreshButtonText "刷新中"
+  Set-RefreshButtonText (Get-CodexQuotaText -Key "action.refreshing" -Language $script:CodexQuotaLanguage)
   Start-CodexAppServerBackgroundRefresh
 })
 
 $title = New-Label "" 22 42 240 28 13 "Bold" $colors.Ink
 $title.Visible = $false
-$status = New-Label "等待 Codex 运行..." 22 66 356 18 8 "Regular" $colors.Muted
+$status = New-Label (Get-CodexQuotaText -Key "status.waiting" -Language $script:CodexQuotaLanguage) 22 66 356 18 8 "Regular" $colors.Muted
 
-$totalCaption = New-Label "总 Token 使用量" 22 92 180 16 8 "Bold" $colors.SoftMuted
+$totalCaption = New-Label (Get-CodexQuotaText -Key "usage.total" -Language $script:CodexQuotaLanguage) 22 92 180 16 8 "Bold" $colors.SoftMuted
 $totalValue = New-Label "-" 22 110 356 32 21 "Bold" $colors.Ink
-$totalMeta = New-Label "今日使用 Token" 22 146 180 16 8 "Bold" $colors.SoftMuted
+$totalMeta = New-Label (Get-CodexQuotaText -Key "usage.today" -Language $script:CodexQuotaLanguage) 22 146 180 16 8 "Bold" $colors.SoftMuted
 $todayValue = New-Label "-" 22 160 356 24 13 "Bold" $colors.Ink
 
 $primaryPanel = New-RoundedPanel 22 190 356 48 $colors.CardSoft 12
 $secondaryPanel = New-RoundedPanel 22 244 356 48 $colors.CardSoft 12
 
-$primaryName = New-Label "额度窗口" 34 199 88 18 8 "Bold" $colors.Ink
-$primaryPercent = New-Label "剩余 --" 120 199 72 18 8 "Bold" $colors.CodexGreen
+$quotaNameFontSize = if ($script:CodexQuotaLanguage -eq "en") { 7 } else { 8 }
+$primaryName = New-Label (Get-CodexQuotaText -Key "quota.default" -Language $script:CodexQuotaLanguage) 34 199 88 18 $quotaNameFontSize "Bold" $colors.Ink
+$primaryPercent = New-Label ((Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f "--") 120 199 72 18 8 "Bold" $colors.CodexGreen
 $primaryBar = New-Object CodexQuotaWidget.PercentBar
 $primaryBar.Location = New-Object System.Drawing.Point(34, 222)
 $primaryBar.Size = New-Object System.Drawing.Size(322, 12)
 $primaryBar.TrackColor = $colors.Track
 $primaryBar.BackColor = $colors.Track
 $primaryBar.Visible = $false
-$primaryReset = New-Label "重置时间 -" 174 199 200 18 7 "Regular" $colors.Muted
+$primaryReset = New-Label ((Get-CodexQuotaText -Key "quota.reset" -Language $script:CodexQuotaLanguage) -f "-") 174 199 200 18 7 "Regular" $colors.Muted
 
-$secondaryName = New-Label "其他额度" 34 253 88 18 8 "Bold" $colors.Ink
-$secondaryPercent = New-Label "剩余 --" 120 253 72 18 8 "Bold" $colors.CodexGreen
+$secondaryName = New-Label (Get-CodexQuotaText -Key "quota.default" -Language $script:CodexQuotaLanguage) 34 253 88 18 $quotaNameFontSize "Bold" $colors.Ink
+$secondaryPercentFontSize = if ($script:CodexQuotaLanguage -eq "en") { 7 } else { 8 }
+$secondaryPercent = New-Label ((Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f "--") 120 253 72 18 $secondaryPercentFontSize "Bold" $colors.CodexGreen
 $secondaryBar = New-Object CodexQuotaWidget.PercentBar
 $secondaryBar.Location = New-Object System.Drawing.Point(34, 276)
 $secondaryBar.Size = New-Object System.Drawing.Size(322, 12)
 $secondaryBar.TrackColor = $colors.Track
 $secondaryBar.BackColor = $colors.Track
 $secondaryBar.Visible = $false
-$secondaryReset = New-Label "重置时间 -" 174 253 200 18 7 "Regular" $colors.Muted
+$secondaryReset = New-Label ((Get-CodexQuotaText -Key "quota.reset" -Language $script:CodexQuotaLanguage) -f "-") 174 253 200 18 7 "Regular" $colors.Muted
+$secondaryName.Visible = $false
+$secondaryPercent.Visible = $false
+$secondaryReset.Visible = $false
 
-$threadLabel = New-Label "上次请求 -" 22 300 356 18 8 "Regular" $colors.Muted
+$threadLabel = New-Label ("{0} -" -f (Get-CodexQuotaText -Key "status.lastRequest" -Language $script:CodexQuotaLanguage)) 22 300 356 18 8 "Regular" $colors.Muted
 $sourceLabel = New-Label "" 22 318 356 16 7 "Regular" $colors.SoftMuted
 $sourceLabel.Visible = $false
 
@@ -747,7 +779,6 @@ $form.Controls.AddRange(@(
   $threadLabel,
   $sourceLabel
 ))
-
 foreach ($control in @($kicker, $refreshButton, $title, $status, $totalCaption, $totalValue, $totalMeta, $todayValue, $primaryName, $primaryPercent, $primaryReset, $secondaryName, $secondaryPercent, $secondaryReset, $threadLabel, $sourceLabel, $upperArm, $lowerArm)) {
   if ($null -eq $control) {
     continue
@@ -829,11 +860,11 @@ foreach ($control in @(
 
 $notify = New-Object System.Windows.Forms.NotifyIcon
 $notify.Icon = $widgetIcon
-$notify.Text = "Codex 额度小窗"
+$notify.Text = Get-CodexQuotaText -Key "app.kicker" -Language $script:CodexQuotaLanguage
 $notify.Visible = $true
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
-$showItem = $menu.Items.Add("显示")
-$exitItem = $menu.Items.Add("退出")
+$showItem = $menu.Items.Add((Get-CodexQuotaText -Key "tray.show" -Language $script:CodexQuotaLanguage))
+$exitItem = $menu.Items.Add((Get-CodexQuotaText -Key "tray.exit" -Language $script:CodexQuotaLanguage))
 $showItem.Add_Click({
   $script:ManualHidden = $false
   $form.Show()
@@ -884,25 +915,28 @@ function Update-Widget {
 
   if ($snapshot.status -ne "ok") {
     if ($null -ne $snapshot.profileUsage -and $snapshot.profileUsage.status -ne "ok") {
-      $status.Text = Get-CodexQuotaAccountMessage -Status $snapshot.profileUsage.status
+      $status.Text = Get-CodexQuotaAccountMessage -Status $snapshot.profileUsage.status -Language $script:CodexQuotaLanguage
     } else {
-      $status.Text = Get-CodexQuotaSnapshotMessage -Status $snapshot.status
+      $status.Text = Get-CodexQuotaSnapshotMessage -Status $snapshot.status -Language $script:CodexQuotaLanguage
     }
     $totalValue.Text = "-"
     $todayValue.Text = "-"
     $primaryBar.Percent = 0
     $secondaryBar.Percent = 0
-    $primaryPercent.Text = "剩余 --"
-    $secondaryPercent.Text = "剩余 --"
-    $primaryName.Text = "额度窗口"
-    $secondaryName.Text = "其他额度"
-    $primaryReset.Text = "重置时间 -"
-    $secondaryReset.Text = "重置时间 -"
+    $primaryBar.Hide()
+    $secondaryBar.Hide()
+    $primaryPercent.Text = (Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f "--"
+    $secondaryPercent.Text = (Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f "--"
+    $primaryName.Text = Get-CodexQuotaText -Key "quota.default" -Language $script:CodexQuotaLanguage
+    $secondaryName.Text = Get-CodexQuotaText -Key "quota.default" -Language $script:CodexQuotaLanguage
+    $primaryReset.Text = (Get-CodexQuotaText -Key "quota.reset" -Language $script:CodexQuotaLanguage) -f "-"
+    $secondaryReset.Text = (Get-CodexQuotaText -Key "quota.reset" -Language $script:CodexQuotaLanguage) -f "-"
     $secondaryReset.Left = $secondaryResetDefaultLeft
-    $threadLabel.Text = "上次请求 -"
+    $secondaryName.Visible = $false
+    $secondaryPercent.Visible = $false
+    $secondaryReset.Visible = $false
+    $threadLabel.Text = "{0} -" -f (Get-CodexQuotaText -Key "status.lastRequest" -Language $script:CodexQuotaLanguage)
     $sourceLabel.Text = ""
-    $script:PrimaryRemaining = 0.0
-    $script:SecondaryRemaining = 0.0
     Refresh-Backdrop
     return
   }
@@ -916,7 +950,7 @@ function Update-Widget {
   $secondary = if ($quotaWindows.Count -gt 1) { $quotaWindows[1] } else { $null }
   $profileUsage = $snapshot.profileUsage
   $hasProfileUsage = $null -ne $profileUsage -and $profileUsage.status -eq "ok"
-  $status.Text = "账户数据更新：$($snapshot.timestamp)"
+  $status.Text = "{0}: {1}" -f (Get-CodexQuotaText -Key "status.updated" -Language $script:CodexQuotaLanguage), $snapshot.timestamp
 
   if ($hasProfileUsage) {
     $totalValue.Text = Format-Number $profileUsage.lifetimeTokens
@@ -925,60 +959,78 @@ function Update-Widget {
     $totalValue.Text = "-"
     $todayValue.Text = Format-Number $snapshot.todayUsage.totalTokens
     if ($null -ne $profileUsage) {
-      $status.Text = Get-CodexQuotaAccountMessage -Status $profileUsage.status
+      $status.Text = Get-CodexQuotaAccountMessage -Status $profileUsage.status -Language $script:CodexQuotaLanguage
     }
   }
-  $script:PrimaryRemaining = 0.0
-  $script:SecondaryRemaining = 0.0
-  $script:PrimaryBarColor = $colors.CodexGreen
-  $script:SecondaryBarColor = $colors.CodexGreen
-  $primaryName.Text = "额度窗口"
-  $secondaryName.Text = "其他额度"
-  $primaryPercent.Text = "剩余 --"
-  $secondaryPercent.Text = "暂无"
-  $primaryReset.Text = "重置时间 -"
+  $primaryName.Text = Get-CodexQuotaText -Key "quota.default" -Language $script:CodexQuotaLanguage
+  $secondaryName.Text = Get-CodexQuotaText -Key "quota.default" -Language $script:CodexQuotaLanguage
+  $primaryPercent.Text = (Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f "--"
+  $secondaryPercent.Text = (Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f "--"
+  $primaryReset.Text = (Get-CodexQuotaText -Key "quota.reset" -Language $script:CodexQuotaLanguage) -f "-"
   $secondaryReset.Text = ""
   $secondaryReset.Left = $secondaryResetDefaultLeft
   $primaryBar.Percent = 0
   $secondaryBar.Percent = 0
+  $primaryBackdropRemaining = $null
+  $secondaryBackdropRemaining = $null
+  $showSecondaryPanel = $false
+  $primaryBackdropFill = $colors.CodexGreen
+  $secondaryBackdropFill = $colors.CodexGreen
+  $secondaryBar.Hide()
 
   if ($null -ne $primary) {
-    $primaryName.Text = if ([string]::IsNullOrWhiteSpace([string]$primary.label)) { "额度窗口" } else { [string]$primary.label }
+    $primaryName.Text = Get-CodexQuotaWindowLabel -WindowMinutes $primary.windowMinutes -Language $script:CodexQuotaLanguage
     Set-BarPalette $primaryBar $primary.remainingPercent
     $primaryBar.Percent = Percent-Or-Zero $primary.remainingPercent
-    $script:PrimaryRemaining = Percent-Or-Zero $primary.remainingPercent
-    $script:PrimaryBarColor = $primaryBar.FillColor
-    $primaryPercent.Text = "剩余 $($primary.remainingPercent)%"
-    $primaryReset.Text = "重置 $($primary.resetsAtLocal)"
+    $primaryBackdropRemaining = Percent-Or-Zero $primary.remainingPercent
+    $primaryBackdropFill = $primaryBar.FillColor
+    $primaryPercent.Text = (Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f $primary.remainingPercent
+    $primaryReset.Text = Get-CodexQuotaResetText -QuotaWindow $primary -Language $script:CodexQuotaLanguage
   }
 
   if ($null -ne $secondary) {
-    $secondaryName.Text = if ([string]::IsNullOrWhiteSpace([string]$secondary.label)) { "额度窗口" } else { [string]$secondary.label }
+    $showSecondaryPanel = $true
+    $secondaryName.Text = Get-CodexQuotaWindowLabel -WindowMinutes $secondary.windowMinutes -Language $script:CodexQuotaLanguage
     Set-BarPalette $secondaryBar $secondary.remainingPercent
     $secondaryBar.Percent = Percent-Or-Zero $secondary.remainingPercent
-    $script:SecondaryRemaining = Percent-Or-Zero $secondary.remainingPercent
-    $script:SecondaryBarColor = $secondaryBar.FillColor
-    $secondaryPercent.Text = "剩余 $($secondary.remainingPercent)%"
-    $secondaryReset.Text = "重置 $($secondary.resetsAtLocal)"
+    $secondaryBackdropRemaining = Percent-Or-Zero $secondary.remainingPercent
+    $secondaryBackdropFill = $secondaryBar.FillColor
+    $secondaryPercent.Text = (Get-CodexQuotaText -Key "quota.remaining" -Language $script:CodexQuotaLanguage) -f $secondary.remainingPercent
+    $secondaryReset.Text = Get-CodexQuotaResetText -QuotaWindow $secondary -Language $script:CodexQuotaLanguage
   } elseif ($null -ne $snapshot.resetCredits -and $snapshot.resetCredits.availableCount -gt 0) {
-    $secondaryName.Text = "完整重置"
-    $secondaryPercent.Text = "可用 $($snapshot.resetCredits.availableCount) 次"
+    $showSecondaryPanel = $true
+    $secondaryBar.Hide()
+    $secondaryName.Text = Get-CodexQuotaText -Key "quota.fullReset" -Language $script:CodexQuotaLanguage
+    $secondaryPercent.Text = (Get-CodexQuotaText -Key "quota.availableCount" -Language $script:CodexQuotaLanguage) -f $snapshot.resetCredits.availableCount
     $secondaryReset.Left = $secondaryResetDefaultLeft + 20
-    $secondaryReset.Text = "Codex 账户额度"
+    $secondaryReset.Text = Get-CodexQuotaText -Key "quota.account" -Language $script:CodexQuotaLanguage
   }
+  $secondaryName.Visible = $showSecondaryPanel
+  $secondaryPercent.Visible = $showSecondaryPanel
+  $secondaryReset.Visible = $showSecondaryPanel
 
   if ($null -eq $primary -and $null -eq $secondary -and $snapshot.appServerStatus -notin @("ok", "not-requested")) {
-    $status.Text = Get-CodexQuotaAppServerMessage -Status $snapshot.appServerStatus
+    $status.Text = Get-CodexQuotaAppServerMessage -Status $snapshot.appServerStatus -Language $script:CodexQuotaLanguage
   }
 
   if ($hasProfileUsage) {
-    $threadLabel.Text = "连续使用 $($profileUsage.currentStreakDays) 天"
+    $streakText = Get-CodexQuotaText -Key "status.streak" -Language $script:CodexQuotaLanguage
+    if ($script:CodexQuotaLanguage -eq "zh-CN") {
+      $threadLabel.Text = $streakText -f $profileUsage.currentStreakDays
+    } else {
+      $threadLabel.Text = "{0}: {1}" -f $streakText, $profileUsage.currentStreakDays
+    }
     $sourceLabel.Text = ""
   } else {
-    $threadLabel.Text = "等待 Codex 账户统计"
+    $threadLabel.Text = Get-CodexQuotaText -Key "status.waiting" -Language $script:CodexQuotaLanguage
     $sourceLabel.Text = ""
   }
-  Refresh-Backdrop
+  Refresh-Backdrop `
+    -PrimaryRemaining $primaryBackdropRemaining `
+    -SecondaryRemaining $secondaryBackdropRemaining `
+    -ShowSecondaryPanel $showSecondaryPanel `
+    -PrimaryFill $primaryBackdropFill `
+    -SecondaryFill $secondaryBackdropFill
 }
 
 $script:AppServerRefreshPowerShell = $null
@@ -1012,7 +1064,7 @@ $script:AppServerPollTimer.Add_Tick({
   }
   if ($script:Refreshing) {
     $script:Refreshing = $false
-    Set-RefreshButtonText "刷新"
+    Set-RefreshButtonText (Get-CodexQuotaText -Key "action.refresh" -Language $script:CodexQuotaLanguage)
     $refreshButton.Enabled = $true
   }
   Update-Widget

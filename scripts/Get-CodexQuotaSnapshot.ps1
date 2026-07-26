@@ -6,12 +6,23 @@
   [int]$TailLines = 1200
 )
 
-$script:CodexQuotaDisplayTimeZone = $null
-try {
-  $script:CodexQuotaDisplayTimeZone = [System.TimeZoneInfo]::FindSystemTimeZoneById("China Standard Time")
-} catch {
-  $script:CodexQuotaDisplayTimeZone = [System.TimeZoneInfo]::Local
+if ($null -eq (Get-Command -Name Get-CodexQuotaWindowLabel -ErrorAction SilentlyContinue)) {
+  . (Join-Path $PSScriptRoot "WidgetLocalization.ps1")
 }
+
+function Resolve-CodexQuotaDisplayTimeZone {
+  param([string]$TimeZoneId = $env:CODEX_QUOTA_TIMEZONE)
+
+  if (-not [string]::IsNullOrWhiteSpace($TimeZoneId)) {
+    try {
+      return [System.TimeZoneInfo]::FindSystemTimeZoneById($TimeZoneId.Trim())
+    } catch {
+    }
+  }
+
+  return [System.TimeZoneInfo]::Local
+}
+$script:CodexQuotaDisplayTimeZone = Resolve-CodexQuotaDisplayTimeZone
 $script:CodexAppServerCache = $null
 $script:CodexAppServerCacheAt = [DateTimeOffset]::MinValue
 $script:CodexAppServerLastStatus = "not-requested"
@@ -110,7 +121,7 @@ function ConvertTo-CodexQuotaDisplayText {
 
   $displayTime = ConvertTo-CodexQuotaDisplayTime $Value
   if ($null -ne $displayTime) {
-    return $displayTime.ToString("yyyy年MM月dd日 HH:mm:ss")
+    return $displayTime.ToString("yyyy-MM-dd HH:mm:ss")
   }
 
   if ($null -ne $Value) {
@@ -217,7 +228,7 @@ function ConvertFrom-CodexAccountUsageResult {
     totalThreads = $null
     statsAsOf = $generatedAt.ToString("o")
     generatedAt = $generatedAt.ToString("o")
-    generatedAtLocal = [System.TimeZoneInfo]::ConvertTime($generatedAt, $script:CodexQuotaDisplayTimeZone).ToString("yyyy年MM月dd日 HH:mm:ss")
+    generatedAtLocal = [System.TimeZoneInfo]::ConvertTime($generatedAt, $script:CodexQuotaDisplayTimeZone).ToString("yyyy-MM-dd HH:mm:ss")
     dailyUsageBuckets = $dailyBuckets
   }
 }
@@ -250,21 +261,6 @@ function Get-CodexCliPath {
   }
 
   return $null
-}
-
-function Get-CodexQuotaWindowLabel {
-  param([int]$WindowMinutes)
-
-  if ($WindowMinutes -le 0) {
-    return "额度窗口"
-  }
-  if (($WindowMinutes % 1440) -eq 0) {
-    return "$([int]($WindowMinutes / 1440))天额度"
-  }
-  if (($WindowMinutes % 60) -eq 0) {
-    return "$([int]($WindowMinutes / 60))小时额度"
-  }
-  return "${WindowMinutes}分钟额度"
 }
 
 function ConvertFrom-CodexRateLimitWindow {
@@ -437,7 +433,7 @@ function Get-CodexAppServerSnapshot {
       id = 1
       method = "initialize"
       params = @{
-        clientInfo = @{ name = "codex-quota-widget"; version = "0.3.0" }
+        clientInfo = @{ name = "codex-quota-widget"; version = "0.4.0" }
         capabilities = $null
       }
     }
@@ -524,8 +520,30 @@ function Get-CodexAppServerSnapshot {
   }
 }
 
+function Test-CodexQuotaResetIsStale {
+  param(
+    [object]$ResetUnixSeconds,
+    [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow
+  )
+
+  if ($null -eq $ResetUnixSeconds) {
+    return $false
+  }
+
+  try {
+    $resetInstant = [DateTimeOffset]::FromUnixTimeSeconds([int64]$ResetUnixSeconds)
+  } catch {
+    return $false
+  }
+
+  return $resetInstant -lt $Now.ToUniversalTime()
+}
+
 function New-RateLimitSnapshot {
-  param([object]$Limit)
+  param(
+    [object]$Limit,
+    [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow
+  )
 
   if ($null -eq $Limit) {
     return $null
@@ -539,15 +557,9 @@ function New-RateLimitSnapshot {
 
   $resetLocal = ConvertFrom-UnixSeconds $Limit.resets_at
   $resetText = $null
-  $isStale = $false
-  if ($null -ne $resetLocal) {
-    $nowLocal = [System.TimeZoneInfo]::ConvertTime([DateTimeOffset]::Now, $script:CodexQuotaDisplayTimeZone).DateTime
-    if ($resetLocal -lt $nowLocal) {
-      $isStale = $true
-      $resetText = "等待新记录"
-    } else {
-      $resetText = $resetLocal.ToString("yyyy年MM月dd日 HH:mm")
-    }
+  $isStale = Test-CodexQuotaResetIsStale -ResetUnixSeconds $Limit.resets_at -Now $Now
+  if ($null -ne $resetLocal -and -not $isStale) {
+    $resetText = $resetLocal.ToString("yyyy-MM-dd HH:mm")
   }
 
   return [pscustomobject]@{

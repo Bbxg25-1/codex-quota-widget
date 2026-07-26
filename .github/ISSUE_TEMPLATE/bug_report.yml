@@ -1,0 +1,58 @@
+name: Bug report
+description: Report a reproducible Codex Quota Widget problem.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Do not paste credentials or tokens, session contents, account usage payloads, or private artwork.
+  - type: input
+    id: widget-version
+    attributes:
+      label: Widget version
+      description: Include the plugin version or release tag.
+    validations:
+      required: true
+  - type: input
+    id: windows-version
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+  - type: input
+    id: codex-version
+    attributes:
+      label: Codex version
+      description: Include the Windows Codex version if available. Do not include account details.
+    validations:
+      required: true
+  - type: input
+    id: powershell-version
+    attributes:
+      label: PowerShell version
+      placeholder: Windows PowerShell 5.1
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: Describe the smallest repeatable sequence.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and safe diagnostics
+      description: Remove credentials, tokens, session contents, and personal data before submitting.
+    validations:
+      required: true
